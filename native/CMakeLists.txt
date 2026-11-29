@@ -1,8 +1,14 @@
 cmake_minimum_required(VERSION 3.18)
 project(np2kai_core C CXX)
 
-if(NOT EMSCRIPTEN)
-    message(FATAL_ERROR "Build with Emscripten: emcmake cmake -S native -B build/wasm")
+# 焼き方は 3 通り:
+#   Emscripten (ブラウザ、既定の本番)  : emcmake cmake -S native -B build/wasm   (emscripten/build.sh)
+#   ネイティブの静的ライブラリ        : cmake -S native -B build/host            (iPad 版・検査用。SDL 不要)
+#   ネイティブの実行ファイル (SDL2)   : cmake ... -DQB_NATIVE_MAIN="main.c;..."  (PortMaster の実験ブランチ)
+# どれも先に bash tools/prepare_core.sh (パッチ適用と native/qb_build_id.h の生成) が要る。
+set(QB_NATIVE_MAIN "" CACHE STRING "ネイティブ実行ファイルのフロントエンド (; 区切り。空なら静的ライブラリ)")
+if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/qb_build_id.h)
+    message(FATAL_ERROR "native/qb_build_id.h が無い。先に bash tools/prepare_core.sh を実行する")
 endif()
 
 set(NP2 ${CMAKE_CURRENT_SOURCE_DIR}/../core/np2kai)
@@ -258,7 +264,7 @@ set(EXPORTED_FUNCTIONS
 )
 list(JOIN EXPORTED_FUNCTIONS "," EXPORTED_FUNCTIONS_STR)
 
-add_executable(np2kai_core
+set(QB_ALL_SOURCES
     ${CORE_SOURCES}
     ${BIOS_SOURCES}
     ${CBUS_SOURCES}
@@ -293,6 +299,14 @@ add_executable(np2kai_core
     ${MAMEBSD_SOURCES}
     ${QB_SOURCES}
 )
+
+if(EMSCRIPTEN)
+    add_executable(np2kai_core ${QB_ALL_SOURCES})
+elseif(QB_NATIVE_MAIN)
+    add_executable(np2kai_core ${QB_ALL_SOURCES} ${QB_NATIVE_MAIN} qb_native_stubs.c)
+else()
+    add_library(np2kai_core STATIC ${QB_ALL_SOURCES} qb_native_stubs.c)
+endif()
 
 # Include paths: native/ BEFORE sdl/ to override scrnmng.h, mousemng.h, np2.h
 target_include_directories(np2kai_core PRIVATE
@@ -393,6 +407,27 @@ target_compile_definitions(np2kai_core PRIVATE
     "NP2KAI_GIT_HASH=\"unknown\""
     QB_FRONTEND
 )
+
+if(NOT EMSCRIPTEN)
+    # wasm (clang) と同じく char を符号付きに揃える。aarch64 の gcc や Apple の arm64 は既定が符号無しで、
+    # SJIS の先行バイト判定などが wasm と違う経路を通りうる。
+    # QB_NATIVE_CFLAGS は最後に足す (最適化の試しを焼き直しなしで比べるため。例 "-O3 -mcpu=cortex-a35")
+    set(QB_NATIVE_CFLAGS "" CACHE STRING "ネイティブ版に最後に足すコンパイルオプション")
+    separate_arguments(QB_NATIVE_CFLAGS_LIST UNIX_COMMAND "${QB_NATIVE_CFLAGS}")
+    target_compile_options(np2kai_core PRIVATE -O2 -fsigned-char
+        $<$<COMPILE_LANGUAGE:C>:-Wno-incompatible-pointer-types>
+        $<$<COMPILE_LANGUAGE:C>:-Wno-int-conversion>
+        $<$<COMPILE_LANGUAGE:C>:-Wno-implicit-function-declaration>
+        ${QB_NATIVE_CFLAGS_LIST})
+    if(QB_NATIVE_MAIN)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(SDL2 REQUIRED sdl2)
+        target_include_directories(np2kai_core PRIVATE ${SDL2_INCLUDE_DIRS})
+        # libstdc++ (fmgen が C++) は静的に。古い機体の libstdc++ は新しい版の記号を持たない
+        target_link_libraries(np2kai_core PRIVATE ${SDL2_LIBRARIES} m pthread -static-libstdc++ -static-libgcc)
+    endif()
+    return()
+endif()
 
 # Emscripten linker flags
 target_link_options(np2kai_core PRIVATE

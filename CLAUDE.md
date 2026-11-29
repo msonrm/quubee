@@ -116,7 +116,9 @@ MS-DOS も使わず（HLE-DOS + 合成 BIOS + MIT の NP2kai）、書庫ドロ�
 - 開発機: Chromebook (aarch64) + Crostini (Debian Trixie)
 - Emscripten: `apt install emscripten`（バージョン 3.1.69、ローカルでビルド可能。6.0 系は NP2kai 5939e0c6 の
   `cbus/boardlol.c` でエラーになるとの調査あり = build.sh が版を確認して警告）
-- ビルド: `bash emscripten/build.sh`（NP2kai patch 自動適用 + emcmake cmake + emmake make）
+- ビルド: `bash emscripten/build.sh`（`tools/prepare_core.sh` = NP2kai patch 自動適用 + qb_build_id.h 生成 → emcmake cmake + emmake make）
+- ネイティブ (iPad 版の土台): `bash tools/native_smoke/run.sh` = 静的ライブラリ (`build/host/libnp2kai_core.a`) を焼き、SDL なしの
+  C の検査をリンクして走らせる。ホストとの約束 (スレッド・呼び順) は `native/bridge.h` の冒頭が正典
 - Phase 3 ローダ disk + hello.com 再生成: `bash tools/dos_loader/build.sh`
 - ローカル確認: `node tools/devserver.js 8080` → http://localhost:8080/（COOP/COEP 付き。worker モード /
   SharedArrayBuffer に必須なので `emrun` では不可）。headless 回帰は **`node tools/run_tests.js`**

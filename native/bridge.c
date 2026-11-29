@@ -60,6 +60,10 @@ static int s_midi_enable = 0;
  * (sound は soundmng_create の s_opened ガードで最初の 1 回しか rate を確定できず、それが create 内の
  * pccore_reset→sound_init で 44100 に固定される)。0 = 未指定 (既定のまま)。np2kai_set_audio_rate で設定。 */
 static uint32_t s_req_audio_rate = 0;
+/* 音声ブロックの長さを決める np2cfg.delayms の要求値 (0 = 既定の 100)。set_audio_rate と同じく
+ * initload が np2cfg を戻すので create 内で再適用する。ネイティブ (SDL の音声キュー) で詰める用。 */
+static int s_req_delayms = 0;
+int np2kai_set_audio_delay(int ms) { s_req_delayms = ms; return ms; }
 
 int np2kai_set_data_dir(const char *path) {
 	if (!path) return -1;
@@ -174,7 +178,7 @@ np2kai_handle np2kai_create(void) {
 	 * の ScriptProcessor コールバックがジャンクで underrun しやすい。100 で ~170ms の
 	 * 安全側に置く (48k: 2400→4096frame×2)。詰めたければ下げる。pull 型 (C1) なので
 	 * このバッファはレイテンシのみに効き、ドリフトには無関係。 */
-	np2cfg.delayms = 100;
+	np2cfg.delayms = s_req_delayms ? s_req_delayms : 100;
 	commng_initialize();      /* cmmidi_initailize で midictrlindex テーブル初期化 */
 	if (s_data_dir[0]) {
 		file_setcd(s_data_dir);   /* writable dir for font.tmp, saves, etc. */

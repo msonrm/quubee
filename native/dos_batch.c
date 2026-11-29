@@ -209,7 +209,7 @@ static void expand(const bat_ctx *x, const char *in, char *out, size_t cap) {
  * 見つかれば 0 と、ルート起点の DOS パス (例 "\IV\MUAP98.COM") を out へ。 */
 static void host_to_dos(const char *host, char *out, size_t cap) {
     const char *p = host;
-    if (strncmp(p, "/run", 4) == 0) p += 4;
+    if (strncmp(p, g_qb_run_root, g_qb_run_root_len) == 0) p += g_qb_run_root_len;
     size_t n = 0;
     if (*p != '/' && n + 1 < cap) out[n++] = '\\';
     for (; *p && n + 1 < cap; p++) out[n++] = (*p == '/') ? '\\' : *p;
@@ -286,7 +286,7 @@ static int resolve_program(const char *name, char *out, size_t cap) {
             s = e + 1;
         }
     }
-    if (walk_find("/run", name, has_ext, out, cap, 0) == 0) {
+    if (walk_find(g_qb_run_root, name, has_ext, out, cap, 0) == 0) {
         fprintf(stderr, "[batch] %s: カレントと PATH に無いので書庫全体から %s を使う\n", name, out);
         return 0;
     }
@@ -602,7 +602,7 @@ static void cmd_dir(const char *arg) {
     if (!strchr(leaf, '.') && !has_wild(leaf)) { char t[140]; snprintf(t, sizeof(t), "%s.*", leaf); snprintf(leaf, sizeof(leaf), "%s", t); }
     int n = list_match(hdir, leaf, names, 1);
     char line[128];
-    const char *rel = strncmp(hdir, "/run", 4) == 0 ? hdir + 4 : hdir;
+    const char *rel = strncmp(hdir, g_qb_run_root, g_qb_run_root_len) == 0 ? hdir + g_qb_run_root_len : hdir;
     snprintf(line, sizeof(line), " Directory of A:%s", *rel ? rel : "\\");
     for (char *p = line; *p; p++) if (*p == '/') *p = '\\';
     out_line(line); out_line("");

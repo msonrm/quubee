@@ -7,6 +7,28 @@ extern "C" {
 
 typedef void *np2kai_handle;
 
+/* ===== ホスト (フロントエンド) との約束 =====================================================
+ * ブラウザ (web/player/emu-worker.js + bridge.js)・ネイティブ (iPad 版・PortMaster 実験) の共通規約。
+ *
+ * スレッド: コアはスレッド安全ではない。下の関数はすべて 1 本のスレッド (エミュスレッド) から呼ぶ。
+ *   np2kai_audio_fill もこのスレッドで呼ぶ (sound_pcmlock がその場でチップを合成するため、別スレッド
+ *   から呼ぶとエミュと競合する)。OS の音声コールバック (iOS のリアルタイムスレッド等) からは呼ばず、
+ *   エミュスレッドが fill した PCM をロック無しのリングへ書き、コールバックはそれを読むだけにする。
+ *   音声は np2kai_audio_get_bufsize のブロック長ちょうどで汲む (端数で汲むと 1 ブロック丸ごと消費する)。
+ *
+ * 呼ぶ順番 (initload が np2cfg を戻すので、create より前に「要求値」として渡すものがある):
+ *   1. np2kai_set_data_dir / np2kai_set_audio_rate / np2kai_set_audio_delay   … create より前
+ *   2. データ置き場に FONT.BMP (・リズム音源の 2608_*.WAV) を置く                 … create より前
+ *   3. np2kai_create → np2kai_set_run_root (A: のルート。既定 "/run")
+ *   以後、起動 (Run) のたびに:
+ *   4. ゲームのファイルを A: のルートへ置く → np2kai_dos_stage_bat / _exe / _com
+ *   5. 音源ボード (np2kai_set_wss / np2kai_set_chibioto)・np2kai_set_extmem・np2kai_set_y2k_clamp
+ *   6. MIDI を使うなら soundfont.sf2 をデータ置き場に置いて np2kai_enable_midi_now
+ *   7. loader.d88 を np2kai_insert_fdd (drive 0) → np2kai_set_pmd_irq → np2kai_reset
+ *   8. np2kai_set_clock_multiple (reset の後。np2cfg.multiple も書くので以後は保たれる)
+ *   9. 毎フレーム np2kai_run_frame + その分の np2kai_audio_fill
+ * ============================================================================================ */
+
 __attribute__((visibility("default")))
 np2kai_handle np2kai_create(void);
 
@@ -18,6 +40,13 @@ int np2kai_set_data_dir(const char *path);
 
 __attribute__((visibility("default")))
 int np2kai_set_bios_dir(np2kai_handle h, const char *path);
+
+/* HLE-DOS の A: のルートにあたるホストのディレクトリ (末尾スラッシュ無しに正規化)。既定は "/run"
+ * (ブラウザの Emscripten FS)。ネイティブではゲームフォルダを指す。ファイル名は DOS の生 SJIS の各バイトを
+ * latin1 とみなした UTF-8 でホストに置く (dos_int21.c の fs_path_utf8)。このフォルダはコアだけが読み書きし、
+ * ホストの他の API (Foundation 等の Unicode 正規化) には名前を渡さないこと。 */
+__attribute__((visibility("default")))
+void np2kai_set_run_root(const char *path);
 
 __attribute__((visibility("default")))
 void np2kai_run_frame(np2kai_handle h);
@@ -116,6 +145,11 @@ uint32_t np2kai_mouse33_stat(np2kai_handle h, int which);
  * 受け付ける値: 11025/22050/44100/48000/88200/96000/176400/192000 */
 __attribute__((visibility("default")))
 int np2kai_set_audio_rate(uint32_t rate);
+
+/* 音声ブロックの長さ (ms、np2cfg.delayms)。np2kai_create より前に呼ぶ。0 = 既定 (100)。
+ * ブラウザは既定のまま。ネイティブ (SDL の音声キュー) で遅延を詰めるときに使う。 */
+__attribute__((visibility("default")))
+int np2kai_set_audio_delay(int ms);
 
 /* FM 音源エンジンの実行時 A/B 切替 (1=fmgen / 0=opngen)。次の Run (reset) から反映。
  * 戻り値: 設定後の値。FM 音質チューニング用 (qbDebug.fmgen から呼ぶ)。 */

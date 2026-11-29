@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## [CSI の生バイト数字・ネイティブ (iPad 版) 向けのコアの整備] — 2026-11-29
+
+- **発端** (ユーザー): iPad 版 QuuBee (ネイティブのコア + SwiftUI、App Store で無料公開) を始めるにあたり、本体の整備と
+  NP2kai・PC98PLAYER の最新版の確認。仕様と調査の結果 = Claude Docs「QuuBee for iPad 仕様書 (v1)」。
+  NP2kai は wx_alpha に 5939e0c6 より後のコミットが無く追随不要。PC98PLAYER (GitHub Imaha486/PC98PLAYER、最新 261120) からの
+  取り込みは下の 1 件だけ (他は QuuBee が既に同じ形で実装済みか、市販ソフト向けで対象外)。
+- **CSI の数を 00h〜09h の生バイトで送るソフト** (PC98PLAYER 261105 から): 実機の CON は数字を下位 4 ビットで読むので、
+  `ESC [ 3` + 07h + `m` は ESC[37m と同じに効く。tty (`dos_int21.c` の TTY_CSI) は '0'〜'9' しか数字と見ず、生バイトを終端と
+  誤認して「m」を文字として描いていた。回帰 = 新設 `tools/csi_rawdigit_test.js` (修正前に 5 件すべて FAIL を確認)。
+- **ネイティブ向け**: PortMaster 実験 (`portmaster-depth`) の本体側の変更を main へ = `np2kai_set_run_root` (A: のルート。既定 `/run`、
+  `bridge.h` に公開) と `np2kai_set_audio_delay`。`native/CMakeLists.txt` は Emscripten 以外で**静的ライブラリ**を焼くのを既定に
+  (`QB_NATIVE_MAIN` を渡したときだけ SDL2 の実行ファイル)。SSE2 のスタブを `native/qb_native_stubs.c` へ。
+  パッチ適用と `native/qb_build_id.h` の生成を `tools/prepare_core.sh` に切り出し、`emscripten/build.sh` はそれを呼ぶ
+  (macOS の CI でも動くよう sha256sum / shasum の両対応。互換識別子は不変 = 既存のステートセーブは読める)。
+- **ホストとの約束を `bridge.h` の冒頭に明記**: コアは 1 本のスレッドから呼ぶ (`np2kai_audio_fill` も。OS の音声コールバックから
+  直接呼ばずリング経由)・ブロック長ちょうどで汲む・create の前に渡す要求値と Run ごとの呼び順 (これまで emu-worker.js にしか無かった)。
+- **検証**: 新設 `tools/native_smoke/run.sh` = Linux で静的ライブラリを焼き、SDL なしの C の検査 (`main.c`) をリンクして本物の
+  ファイルシステム上で .COM を走らせる (リンクが閉じる・SJIS の名前のファイルが latin1→UTF-8 名で実在・テキスト VRAM・音声)。
+  .COM の終了フレームは wasm 版と一致 (frame 1)。全回帰 94 本 PASS。
+
 ## [以前の版のステートセーブを見分ける・更新のお知らせを事後の文面に] — 2026-10-10
 
 - **発端** (ユーザー): patch 13 で古いセーブが読めなくなるが、起動時の告知・一覧・読み込み時の表示はどうなっているか。調べると、

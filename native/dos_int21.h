@@ -55,6 +55,10 @@ int qb_dos_chdir(const char *raw_dos);
 void qb_dos_set_cwd_rel(const char *rel);
 /* .bat 解釈器 (dos_batch.c) 向け: DOS パス → /run 配下の host パス (0 実在 / 1 親まで / 2 途中欠)・論理カレント */
 int qb_dos_path_to_host(const char *dos, char *host, size_t cap);
+/* A: のルートにあたるホストのディレクトリ (既定 "/run")。np2kai_set_run_root で差し替える。 */
+extern char g_qb_run_root[];
+extern size_t g_qb_run_root_len;
+void np2kai_set_run_root(const char *path);
 const char *qb_dos_cwd(void);
 int qb_dos_wildcard_match(const char *pat, const char *name);   /* FindFirst と同じ照合 (大小無視) */
 /* 標準入出力のリダイレクト (.bat の < > >>)。in/out = DOS パス (NULL = 引き継ぐ、"NUL" 可)。

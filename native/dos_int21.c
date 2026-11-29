@@ -688,6 +688,10 @@ static void tty_putc_raw(uint8_t ch) {
             g_csi_priv = (char)ch;
             return;
         }
+        /* 数を文字の数字ではなく 00h〜09h の生バイトで送るソフトがある ("ESC [ 3" + 07h + "m" で白)。
+         * 実機の CON は数字を下位 4 ビットで読むので同じ数字として受ける。旧実装は生バイトを終端文字と
+         * 誤認し、続く 'm' などを文字として描いていた (PC98PLAYER 261105 の修正から。回帰 csi_rawdigit_test) */
+        if (ch <= 0x09) ch = '0' + ch;
         if (ch >= '0' && ch <= '9') {
             g_csi_param[g_csi_nparam] = g_csi_param[g_csi_nparam] * 10 + (ch - '0');
             g_csi_has_digit = 1;
@@ -1424,6 +1428,20 @@ static int ci_lookup(const char *dir, const char *name, char *found, size_t cap)
     return hit;
 }
 
+/* A: ドライブのルートにあたるホストのディレクトリ (末尾スラッシュ無し)。ブラウザは Emscripten FS の
+ * /run 固定。ネイティブ (PortMaster) では Linux の /run がシステムの場所なので、ゲームフォルダを
+ * np2kai_set_run_root で指す。dos_batch.c も host パス → DOS パスの変換でこれを剥がす。 */
+char g_qb_run_root[256] = "/run";
+size_t g_qb_run_root_len = 4;
+void np2kai_set_run_root(const char *path) {
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/') n--;
+    if (n >= sizeof(g_qb_run_root)) n = sizeof(g_qb_run_root) - 1;
+    memcpy(g_qb_run_root, path, n);
+    g_qb_run_root[n] = '\0';
+    g_qb_run_root_len = n;
+}
+
 /* カレントディレクトリ (/run 相対、'/' 区切り、先頭/末尾スラッシュ無し、'' = ルート)。
  * AH=3Bh CHDIR で更新、AH=47h GetCurDir で返す。相対パス解決時に read_dos_rel が前置する。
  * 実 DOS のカレントディレクトリと同じ意味論 (ドライブは単一なので drive 別 CWD は持たない)。
@@ -1477,7 +1495,7 @@ static void read_dos_rel(uint16_t seg, uint16_t off, char *rel, size_t cap) {
  * に解決して out に書く。未存在コンポーネント以降は DOS 指定名をそのまま採用する
  * (呼び出し側で opendir が失敗 → 空一致になる)。 */
 static void resolve_dir(const char *reldir, char *out, size_t cap) {
-    snprintf(out, cap, "/run");
+    snprintf(out, cap, "%s", g_qb_run_root);
     const char *p = reldir;
     while (*p == '/') p++;
     int missing = 0;
