@@ -8,6 +8,7 @@
 //   2. compat の無い記録 (2026-10-10 より前の保存) は保存ファイルのヘッダから補われ、同じ版なら古いと言わない
 //   3. 古いクイックセーブを ⤒ で読むと、トーストに理由の文だけが出る (互換識別子 "≠" を出さない)
 //   4. 起動時のお知らせ: 古いセーブがあれば 1 回出る・閉じたら出ない・古いセーブが無ければ出ない
+//      (予告の段 = 文面が「更新します」の間は、今の版のセーブだけでも出る。段は bridge.js の STATE_NOTICE)
 // 撮影した画面は OUT (既定 /tmp/qb_state_old) に残る。
 //
 // 準備: playwright-core (PW_DIR でその node_modules の親を指す)・開発サーバ (node tools/devserver.js 8080)
@@ -42,6 +43,10 @@ const shot = (p, n) => p.screenshot({ path: `${OUT}/${n}.png` });
   const errs = [];
   p.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
   const noticeShown = () => p.evaluate(() => !document.getElementById('notice-modal').hidden);
+  // 既読キーは告知のたびに変わるので、quubee_notice_seen_ で始まるものを全部消す
+  const clearSeen = () => p.evaluate(() => {
+    for (const k of Object.keys(localStorage)) if (k.startsWith('quubee_notice_seen_')) localStorage.removeItem(k);
+  });
   async function reload() {
     await p.goto(`${BASE}/?cb=${Date.now()}`);
     await p.waitForFunction(() => window.qbDebug && window.QBStateDB);
@@ -52,8 +57,8 @@ const shot = (p, n) => p.screenshot({ path: `${OUT}/${n}.png` });
   await reload();
   await p.evaluate(async () => {
     for (const m of await QBStateDB.listAll()) await QBStateDB.del(m.gameId, m.slot);
-    localStorage.removeItem('quubee_notice_seen_20261010_after');
   });
+  await clearSeen();
   await reload();
   ok(!(await noticeShown()), '4. セーブが無ければお知らせは出ない');
 
@@ -121,17 +126,20 @@ const shot = (p, n) => p.screenshot({ path: `${OUT}/${n}.png` });
   await reload();
   ok(await noticeShown(), '4. 古いセーブがあると起動時にお知らせが出る');
   const text = await p.evaluate(() => document.getElementById('notice-ja').textContent);
-  ok(/更新しました/.test(text) && /以前の版/.test(text), '4. 事後の文面', text);
+  const before = /更新します/.test(text);
+  if (before) ok(/読み込めなくなります/.test(text), '4. 予告の文面', text);
+  else ok(/更新しました/.test(text) && /以前の版/.test(text), '4. 事後の文面', text);
   await shot(p, '3_notice');
   await p.click('#notice-ok');
   await reload();
   ok(!(await noticeShown()), '4. 閉じたら次からは出ない');
   await p.evaluate(async (g) => {
     await QBStateDB.del(g, '1'); await QBStateDB.del(g, 'quick');
-    localStorage.removeItem('quubee_notice_seen_20261010_after');
   }, info.gameId);
+  await clearSeen();
   await reload();
-  ok(!(await noticeShown()), '4. 古いセーブが無ければ (今の版だけなら) 出ない');
+  if (before) ok(await noticeShown(), '4. 予告の段は今の版のセーブだけでも出る');
+  else ok(!(await noticeShown()), '4. 古いセーブが無ければ (今の版だけなら) 出ない');
 
   // 後始末
   await p.evaluate(async () => { for (const m of await QBStateDB.listAll()) await QBStateDB.del(m.gameId, m.slot); });

@@ -2468,31 +2468,40 @@ async function makeWorkerEmu() {
     });
     try { if (!localStorage.getItem(ABOUT_SEEN_KEY)) openAbout(); } catch (e) { /* storage 不可時は出さない */ }
 
-    // ---- 更新の告知 (ステートセーブが読めなくなったことのお知らせ) ----
-    // NP2kai のパッチを足すと互換識別子が変わり、既存のステートセーブは読めなくなる (patch 13 の有効化 =
-    // 2026-10-10)。更新の前は予告を出していた (既読キー quubee_notice_seen_20261010)。更新の後は、以前の版の
-    // セーブ (stateIsOld) を 1 件でも持つ人にだけ、起動時に 1 回、事後の文面を出す (予告を閉じた人にも出す
-    // ために既読キーを変えた)。閉じた時点で既読にする。期限を過ぎたら出さない (以後は一覧の「以前の版」の札と
+    // ---- 更新の告知 (ステートセーブが読めなくなる日付の予告 / 読めなくなったことのお知らせ) ----
+    // NP2kai のパッチを足すと互換識別子が変わり、既存のステートセーブは読めなくなる。告知は 2 段:
+    //   予告 (phase 'before'): 更新日まで、セーブを 1 件でも持つ人に「この日に更新します」
+    //   事後 (phase 'after') : 更新後の 2 週間ほど、以前の版のセーブ (stateIsOld) を持つ人に「更新しました」
+    // どちらも起動時に 1 回、閉じた時点で既読にする。期限を過ぎたら出さない (以後は一覧の「以前の版」の札と
     // 読み込み時のトーストで分かる)。文言は index.html の #notice-modal。
-    // 次に互換識別子が変わるときは、NOTICE_SEEN_KEY の版数をバンプし、STATE_NOTICE_UNTIL と文言を差し替える。
-    const NOTICE_SEEN_KEY = 'quubee_notice_seen_20261010_after';
-    const STATE_NOTICE_UNTIL = Date.parse('2026-10-25T00:00:00+09:00');
+    // 段を進めるときは seenKey を変え (予告を閉じた人にも事後を出すため)、until と文言を差し替える。
+    // 履歴: patch 13 = 2026-10-10 (予告 quubee_notice_seen_20261010 / 事後 _after、10/25 まで)。
+    //       patch 14〜16 (NP21/W 由来) = 2026-12-05 (土) に有効化の予定。
+    const STATE_NOTICE = {
+        phase: 'before',
+        seenKey: 'quubee_notice_seen_20261205',
+        until: Date.parse('2026-12-06T00:00:00+09:00'),
+    };
     const noticeModalEl = document.getElementById('notice-modal');
     const closeNotice = () => {
         noticeModalEl.hidden = true;
-        try { localStorage.setItem(NOTICE_SEEN_KEY, '1'); } catch (e) { /* storage 不可なら毎回表示 */ }
+        try { localStorage.setItem(STATE_NOTICE.seenKey, '1'); } catch (e) { /* storage 不可なら毎回表示 */ }
     };
     document.getElementById('notice-ok').addEventListener('click', closeNotice);
     noticeModalEl.addEventListener('mousedown', (e) => { if (e.target === noticeModalEl) closeNotice(); });
     (async () => {
         try {
-            if (Date.now() >= STATE_NOTICE_UNTIL || localStorage.getItem(NOTICE_SEEN_KEY)) return;
+            if (Date.now() >= STATE_NOTICE.until || localStorage.getItem(STATE_NOTICE.seenKey)) return;
             if (!window.QBStateDB || !QBStateFmt.available()) return;
-            let hasOld = false;
-            for (const meta of await QBStateDB.listAll()) {
-                if (meta.slot !== 'quick-prev' && await stateIsOld(meta)) { hasOld = true; break; }
+            if (STATE_NOTICE.phase === 'before') {
+                if (!(await QBStateDB.count())) return;
+            } else {
+                let hasOld = false;
+                for (const meta of await QBStateDB.listAll()) {
+                    if (meta.slot !== 'quick-prev' && await stateIsOld(meta)) { hasOld = true; break; }
+                }
+                if (!hasOld) return;
             }
-            if (!hasOld) return;
         } catch (e) { return; /* storage / IndexedDB 不可 = セーブ機能も無いので出さない */ }
         releaseHeldKeys();
         noticeModalEl.hidden = false;

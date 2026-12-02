@@ -455,10 +455,14 @@ class Machine {
             midi: false,
             // 旧方式の .bat 実行 (JS の buildStatements → C の文インタプリタ)。前後比較用
             legacyBat: false,
+            audioRate: 0,
             ...opts,
         };
         const M = await Machine._load(o.quiet);
         M.ccall('np2kai_set_data_dir', null, ['string'], ['/tmp/']);
+        // 出力サンプリングレート (create の前に要求する。既定 = コアの既定 44100)。ホスト (ブラウザ 48000・
+        // iPad) のレートの違いでゲスト側の動きが変わらないかを確かめる検査用
+        if (o.audioRate) M.ccall('np2kai_set_audio_rate', 'number', ['number'], [o.audioRate]);
         M.FS.writeFile('/tmp/FONT.BMP', new Uint8Array(fs.readFileSync(path.join(WEB, 'assets/font.bmp'))));
         const h = M.ccall('np2kai_create', 'number', [], []);
         try { M.FS.mkdir('/run'); } catch (_) {}

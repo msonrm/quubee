@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## [NP21/W の修正 3 本を保留で取り込み・2026-12-05 の更新の予告] — 2026-12-02
+
+- **発端** (ユーザー): ベースを NP2kai から NP21/W へ移すか。Windows 専用のソース・パッチの移し直し・LICENSE ファイル無しで重いので
+  見送り、NP2kai がまだ取り込んでいない NP21/W rev105〜107 の修正だけを個別に取り込む (案 A)。
+- **patch 14〜16 を `tools/np2kai_patches/pending/` に** (14 = テキスト画面のスムーズスクロールと画面分割の繰り上がり・15 = CS4231 の
+  DMA をゲストのレートで刻む・16 = FPU の FSCALE / F2XM1 / FPREM / NaN ほか)。適用した状態で全回帰 95 本 PASS・ベンチは前後で同じ・
+  `native_smoke` PASS。有効にすると互換識別子が変わり既存のステートセーブが読めなくなるため、**2026-12-05 (土) に有効化**する。
+  新設の回帰 `text_ssl_carry_test.js` (旧版 FAIL 2)・`fpu_softfloat3_test.js` (旧版 FAIL 3) は pending の間 SKIP。
+  `Machine.boot({ audioRate })` で出力レートを変えた検査が書けるように。詳細 = `tools/np2kai_patches/README.md`。
+- **更新の予告**: 起動時の告知を 2 段の設定 (`STATE_NOTICE` の phase = 予告 / 事後) に整理。予告はセーブを 1 件でも持つ人に
+  12/5 まで 1 回だけ出す。`tools/browser/state_old_check.js` は文面で段を見分ける (全 PASS)。
+- **見送り**: PC98PLAYER カスタムパッチの VRAM アクセス比率で動的にクロックを変える仕組み (対象は高クロックの 3D 市販ソフトで射程外)。
+
 ## [CSI の生バイト数字・ネイティブ (iPad 版) 向けのコアの整備] — 2026-11-29
 
 - **発端** (ユーザー): iPad 版 QuuBee (ネイティブのコア + SwiftUI、App Store で無料公開) を始めるにあたり、本体の整備と

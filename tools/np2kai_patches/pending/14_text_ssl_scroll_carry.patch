@@ -1,0 +1,121 @@
+diff --git a/vram/maketext.c b/vram/maketext.c
+index fd7ec3c..d6871d0 100755
+--- a/vram/maketext.c
++++ b/vram/maketext.c
+@@ -143,6 +143,9 @@ void maketext(int text_renewal) {
+ 	int		scrp;
+ 	UINT8	wait1;
+ 	UINT8	LRcnt;
++	UINT8	gdcphase;
++	BOOL	ssl_sad_carry_active;
++	UINT	sslcarry;
+ 	BOOL	reloadline;
+ 	int		new_flag;
+ 	int		cur_line;
+@@ -191,6 +194,8 @@ void maketext(int text_renewal) {
+ 		TEXT_SUR = 32 - TEXT_SUR;
+ 	}
+ 
++	ssl_sad_carry_active = ((!TEXT_SUR) && crtc.reg.ssl);
++
+ 	pitch = gdc.m.para[GDC_PITCH] & 0xfe;
+ 	csrw = LOADINTELWORD(gdc.m.para + GDC_CSRW);
+ 	esi = LOW12(LOADINTELWORD(gdc.m.para + GDC_SCROLL));
+@@ -200,6 +205,7 @@ void maketext(int text_renewal) {
+ 
+ 	wait1 = 0;
+ 	LRcnt = 0;
++	gdcphase = 0;
+ 	reloadline = FALSE;
+ 	new_flag = 0;
+ 	cur_line = -1;
+@@ -325,6 +331,7 @@ void maketext(int text_renewal) {
+ 			nowline = topline;
+ 			TEXT_SDR--;
+ 			wait1 = crtc.reg.ssl;
++			ssl_sad_carry_active = FALSE;
+ 		}
+ 
+ 		if (!wait2) {
+@@ -411,9 +418,23 @@ void maketext(int text_renewal) {
+ 				q += TEXTXMAX * 8;
+ 			}
+ 			y++;
++			if (gdcphase >= TEXT_LR) {
++				gdcphase = 0;
++			}
++			else {
++				gdcphase++;
++			}
+ 			if (!(--scroll)) {
+ 				scrp = (scrp + 4) & 0x0c;
+ 				esi = LOW12(LOADINTELWORD(gdc.m.para + GDC_SCROLL + scrp));
++				if (ssl_sad_carry_active) {
++					sslcarry = ((UINT)gdcphase + (UINT)crtc.reg.ssl) /
++								((UINT)TEXT_LR + 1);
++					while (sslcarry) {
++						esi = LOW12(esi + pitch);
++						sslcarry--;
++					}
++				}
+ 				scroll = LOADINTELWORD(gdc.m.para + GDC_SCROLL + scrp + 2);
+ 				scroll = LOW14(scroll) >> 4;
+ 				reloadline = TRUE;
+@@ -456,6 +477,9 @@ void maketext40(int text_renewal) {
+ 	int		scrp;
+ 	UINT8	wait1;
+ 	UINT8	LRcnt;
++	UINT8	gdcphase;
++	BOOL	ssl_sad_carry_active;
++	UINT	sslcarry;
+ 	BOOL	reloadline;
+ 	int		new_flag;
+ 	int		cur_line;
+@@ -503,6 +527,7 @@ void maketext40(int text_renewal) {
+ 	else {
+ 		TEXT_SUR = 32 - TEXT_SUR;
+ 	}
++	ssl_sad_carry_active = ((!TEXT_SUR) && crtc.reg.ssl);
+ 
+ 	pitch = gdc.m.para[GDC_PITCH] & 0xfe;
+ 	csrw = LOADINTELWORD(gdc.m.para + GDC_CSRW);
+@@ -513,6 +538,7 @@ void maketext40(int text_renewal) {
+ 
+ 	wait1 = 0;
+ 	LRcnt = 0;
++	gdcphase = 0;
+ 	reloadline = FALSE;
+ 	new_flag = 0;
+ 	cur_line = -1;
+@@ -638,6 +664,7 @@ void maketext40(int text_renewal) {
+ 			nowline = topline;
+ 			TEXT_SDR--;
+ 			wait1 = crtc.reg.ssl;
++			ssl_sad_carry_active = FALSE;
+ 		}
+ 
+ 		if (!wait2) {
+@@ -738,9 +765,23 @@ void maketext40(int text_renewal) {
+ 				q += TEXTXMAX * 8;
+ 			}
+ 			y++;
++			if (gdcphase >= TEXT_LR) {
++				gdcphase = 0;
++			}
++			else {
++				gdcphase++;
++			}
+ 			if (!(--scroll)) {
+ 				scrp = (scrp + 4) & 0x0c;
+ 				esi = LOW12(LOADINTELWORD(gdc.m.para + GDC_SCROLL + scrp));
++				if (ssl_sad_carry_active) {
++					sslcarry = ((UINT)gdcphase + (UINT)crtc.reg.ssl) /
++								((UINT)TEXT_LR + 1);
++					while (sslcarry) {
++						esi = LOW12(esi + pitch);
++						sslcarry--;
++					}
++				}
+ 				scroll = LOADINTELWORD(gdc.m.para + GDC_SCROLL + scrp + 2);
+ 				scroll = LOW14(scroll) >> 4;
+ 				reloadline = TRUE;
