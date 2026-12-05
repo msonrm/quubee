@@ -23,6 +23,8 @@
   デプロイはしない (ユーザー判断) = フェーズ 2 を同じブランチに積む
 - [ ] 本家への報告候補 3 件 (ADPCM: 読み出し判定 / FIFO と RAM の重なり / FIFO 投入が delta の case)
   - 報告前に NP21/W (rev.105、2026-09 リリース) の変更履歴と見比べる: 同じ箇所を直していれば被る。
+    **2026-12-02 に rev105〜107 と見比べ済み**: ADPCM は rev105 が patch 08 と同じ直し方に収束 (NP2kai が取り込めば 08 は削除可。
+    README の 08 の行)。rev105〜107 の他の修正のうち 3 本は QuuBee が patch 14〜16 として取り込み済み (2026-12-05 有効化)。
     対象は ADPCM 3 件・patch 09 (HRTIMER の statsave と bind)・patch 11 (fmgen の SSG エンベロープ / bind の
     レジスタ書き直し / CS4231 の拡張ポート上書き)・patch 12 (5Fh のウェイト)
 - [ ] ライセンス全文の同梱: NP2kai 側 (ラッパ MIT・i386c BSD・SoftFloat3・fmgen・mamebsd) の全文が
