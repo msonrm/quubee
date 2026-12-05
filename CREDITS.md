@@ -20,7 +20,7 @@ QuuBee は配布しない。）
 |---|---|
 | QuuBee 独自コード（`native/` の `qb_*`/`bridge`/`dos_*`、`web/player/`、`tools/`、`docs/` 等） | MIT |
 | NP2kai ラッパ本体（AZO234） | MIT |
-| NP21/W（SimK）rev105〜107 から取り込む修正（`tools/np2kai_patches/pending/14〜16` = テキスト画面のスクロール・CS4231 の DMA・FPU。NP2kai がまだ取り込んでいない分。告知の期間の後に有効化） | 修正 BSD |
+| NP21/W（SimK）rev105〜107 から取り込んだ修正（`tools/np2kai_patches/14〜16` = テキスト画面のスクロール・CS4231 の DMA・FPU。NP2kai がまだ取り込んでいない分。2026-12-05 有効化） | 修正 BSD |
 | i386c CPU コア（NONAKA Kimihiro 他） | BSD（2 条項） |
 | **FPU `softfloat3`（Berkeley SoftFloat 3e, Regents of the University of California）** | **BSD-3-Clause** |
 | FM 音源 `fmgen`（cisc） | fmgen 独自（フリーソフト配布・下記 ＊＊） |

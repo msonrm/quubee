@@ -2476,11 +2476,11 @@ async function makeWorkerEmu() {
     // 読み込み時のトーストで分かる)。文言は index.html の #notice-modal。
     // 段を進めるときは seenKey を変え (予告を閉じた人にも事後を出すため)、until と文言を差し替える。
     // 履歴: patch 13 = 2026-10-10 (予告 quubee_notice_seen_20261010 / 事後 _after、10/25 まで)。
-    //       patch 14〜16 (NP21/W 由来) = 2026-12-05 (土) に有効化の予定。
+    //       patch 14〜16 (NP21/W 由来) = 2026-12-05 (予告 quubee_notice_seen_20261205 を 12/2 から / 事後 _after、12/19 まで)。
     const STATE_NOTICE = {
-        phase: 'before',
-        seenKey: 'quubee_notice_seen_20261205',
-        until: Date.parse('2026-12-06T00:00:00+09:00'),
+        phase: 'after',
+        seenKey: 'quubee_notice_seen_20261205_after',
+        until: Date.parse('2026-12-20T00:00:00+09:00'),
     };
     const noticeModalEl = document.getElementById('notice-modal');
     const closeNotice = () => {

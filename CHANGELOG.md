@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## [NP21/W の修正 3 本 (patch 14〜16) を有効化] — 2026-12-05
+
+- 12/2 に pending へ置き、同日から起動時に予告を出していた patch 14 (テキスト画面のスクロール)・15 (CS4231 の DMA)・16 (FPU) を本線へ。
+  互換識別子は `np2kai-5939e0c6d598+pfb872865f87a5ea5` になり、それより前のステートセーブは読めない (一覧に「以前の版」の札)。
+- 告知を事後の段へ (`STATE_NOTICE` phase after・既読キー `quubee_notice_seen_20261205_after`・12/19 まで。以前の版のセーブを持つ人にだけ 1 回)。
+- 検証: 全回帰 96 本 PASS (`text_ssl_carry_test`・`fpu_softfloat3_test` が SKIP から実行に)・`native_smoke` PASS・`state_old_check` 全 PASS。
+
 ## [NP21/W の修正 3 本を保留で取り込み・2026-12-05 の更新の予告] — 2026-12-02
 
 - **発端** (ユーザー): ベースを NP2kai から NP21/W へ移すか。Windows 専用のソース・パッチの移し直し・LICENSE ファイル無しで重いので

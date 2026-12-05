@@ -24,38 +24,31 @@
 | `11_statsave_sound_restore.patch` | **ステートセーブで音源の状態を正しく戻す** (2026-09-27、東方 4 作の一致テストで判明した本家の不具合 3 件)。① fmgen の SSG のエンベロープの形 (ポインタ) が DataLoad で戻らない → レジスタ 0x0D から作り直す / ② statsave のロード後の bind が控えのレジスタを fmgen へ書き直し、キーオン (0x28) で鳴っている音のエンベロープがやり直し・SSG のカウンタが戻る → 読み込み直後だけ書き直さない (`opna->qb_fmgen_loaded`) / ③ 86 ボード + CS4231 (0x64 等) で拡張ポートの有効状態を CS4231 の旗で上書きし、ロード後にドライバの動きがずれる → CS4231 だけのボードのときだけ。回帰 `tools/statesave_touhou_test.js` |
 | `12_port5f_realtime_wait.patch` | **ポート 5Fh のウェイトを実時間に** (2026-09-27)。`io/artic.c` の 5Fh 書き込みが固定 20 クロックで、倍率を上げるほど実時間で短くなっていた。実機は約 0.6us のウェイトに I/O サイクルが加わり倍率によらず一定なので、実時間 約 1.3us 分 (`pccore.realclock / 770000`) のクロックに。実害: 東方封魔録の MMD 2.2f が MPU の INT 自動判定で Clock to Host (5ms 周期) の割り込みを 5Fh x 4000 回だけ待ち、倍率 22 前後から INT2 の判定に失敗 → Mate-X 構成で MIDI が鳴らなかった (ちびおと構成は INT5 = IRQ 12 = 86 ボードの FM タイマに偶然便乗)。値は実機の実測ではなく MMD の要求 (1.25us 以上) を満たす妥当な値。修正後は倍率 20〜38 で MMD が本来の INT2 で常駐。副作用: 5Fh で待つソフトのタイミングが実機寄りに変わる (Suika3 のベンチの 600 フレーム目の画面が変わった。速度差はばらつきの範囲)。回帰 `tools/th02_midi_test.js` |
 | `13_fmgen_ssgeg_phase.patch` | **fmgen の SSG-EG 位相 assert で wasm が Abort する本家の不具合** (2026-10-04、New Horizons 体験版 Deadline 2026 で判明)。`Operator::KeyOn` が SSG-EG 無効でも `ssg_phase_ = -1` を残し、キーオン後に SSG-EG (type=8) を有効化すると `Prepare` の `assert(0 <= ssg_phase_)` が落ちる (-O2 でも assert 有効のため wasm 全体が停止。本家は -DNDEBUG で気づかれにくい)。SSG-EG 無効時は 0 を入れる。有効時の挙動は不変。ブラウザ実機で最後まで動作確認済み。**2026-10-10 に有効化** (起動時の告知ダイアログを 10/6 から出していた。bridge.js の `STATE_NOTICE_UNTIL`)。互換識別子が変わり、それより前のステートセーブは読めない。回帰 `tools/run_tests.js` 全体 (New Horizons はローカルの書庫で確認) |
+| `14_text_ssl_scroll_carry.patch` | **NP21/W rev106 (2026-10-23) の「特定条件下のテキスト画面スクロールがおかしかったのを修正」の取り込み** (2026-12-02 作成・**2026-12-05 有効化**)。`vram/maketext.c` (maketext / maketext40 の両方)。CRTC のスムーズスクロール (SSL ≠ 0、SUR = 0 で画面の上から効く) の最中に GDC の画面分割の次の領域へ切り替わると、実機は切り替わった時点の文字行内の位相 + SSL が 1 文字行を超えたぶんだけ次の領域の開始アドレスを繰り上げる (`(gdcphase + ssl) / (LR + 1)` 行)。旧版はこれを持たず、次の領域が 1 行ずれて見えた。差分は NP21/W rev104 → rev106 の同ファイルの差分そのもの (NP2kai 5939e0c6 の maketext.c は rev104 と同一なので行ずれだけで当たる)。NP21/W のソースは配布 zip のみ (GitHub の SimK98/np21w はサイトだけ)、修正 BSD。回帰 `tools/text_ssl_carry_test.js` (旧版で FAIL 2 件を確認済み) |
+| `15_cs4231_dma_timing.patch` | **NP21/W rev106 の「CS4231のDMAタイミング不具合修正」の取り込み** (2026-12-02 作成・**2026-12-05 有効化**、rev107 時点の `sound/cs4231c.c`・`sound/cs4231g.c`)。旧版は DMA を読みに行く間隔を**ホストの出力レート** (`pccore.realclock / cs4231cfg.rate`) と積分制御で決めていたため、ゲスト (Mate-X PCM = QuuBee 既定の 0x64) から見える DMA の進み方と再生終了の割り込みの時刻がホスト (ブラウザ 44.1k/48k・iPad) によって変わっていた。新版は CS4231 の水晶と分周比 (= ゲストが設定したサンプリングレート) から 1 回ぶんのクロックを端数繰り越しつきで出し、FIFO が尽きかけたときだけ前倒しする (emergency)・再生開始直後は 256 フレーム溜まるまで出力を待つ (preroll)。NP2kai 側の差分は排他制御のマクロ (`SNDMTCS_*`) と include だけなので rev104 を基準に 3-way マージ (衝突は空白の 1 か所)。Suika3 の途切れはエンジン側のループ周期が原因 (CLAUDE.md) なのでこれでは直らない。**専用の回帰は無い** (2026-12-02 の計測: Suika3 の起動直後 450 フレームを出力 44100 と 48000 で走らせ、50 フレームごとに先頭 640KB のハッシュを比べると、食い違う点が旧版 6/9 → 新版 2/9 に減るが 0 にはならない。PC-98 側の DMA → FIFO → ホストの汲み出しの空き具合がホストの刻みに依るため。PCM を使わない Ray は旧版から 0/12 で一致)。音声 (ピーク・平坦区間)・画面・速度は前後で同じ。Mate-X 構成の東方・TH02 MIDI・ステートセーブの回帰は PASS。出力レートを変えた検査は `Machine.boot({ audioRate })` で書ける |
+| `16_fpu_softfloat3_fixes.patch` | **NP21/W rev105 の「FSCALE等の命令実装ミス修正」「NaN判定が変だったのを修正」の取り込み** (2026-12-02 作成・**2026-12-05 有効化**、rev107 時点の `fpemul_softfloat3.cpp` そのもの。NP2kai 5939e0c6 の同ファイルは rev104 とコメントの全角チルダ 2 か所しか違わない)。FSCALE が ST(1) を整数に切り捨てていなかった (3 * 2^1.5 = 8.49、実機は 6)・F2XM1/FYL2XP1 が微小な x で桁落ち・FPREM の部分剰余 (指数差が大きいとき C2=1 で途中終了)・FCOM/FUCOM の NaN と例外フラグ・定数 (FLDPI 等) の丸め・精度制御 (PC) など。回帰 `tools/fpu_softfloat3_test.js` |
 
-対象の本家版: **AZO234/NP2kai `wx_alpha` 5939e0c6 (2026-09-05)**。サブモジュールを上げたら全パッチ (01〜03・06〜13、pending の 14〜16 も) が当たるか (`build.sh` は当たらないと hard fail) と全回帰・両ベンチを確認する。
+対象の本家版: **AZO234/NP2kai `wx_alpha` 5939e0c6 (2026-09-05)**。サブモジュールを上げたら全パッチ (01〜03・06〜16) が当たるか (`build.sh` は当たらないと hard fail) と全回帰・両ベンチを確認する。
 
 ### 保留中のパッチ (`pending/`)
 
 `build.sh` は `tools/np2kai_patches/*.patch` (直下) だけを適用し、互換識別子 (ステートセーブ) のハッシュにも直下だけを入れる。
 `pending/` に置いたものは適用もハッシュ計算もされない。**有効にすると互換識別子が変わり、利用者の既存ステートセーブが読めなくなる**ため、
-告知の期間を置いてからまとめて入れるための置き場。
+告知の期間を置いてからまとめて入れるための置き場 (いまは空)。
 
-| ファイル | 目的 |
-|---|---|
-| `14_text_ssl_scroll_carry.patch` | **NP21/W rev106 (2026-10-23) の「特定条件下のテキスト画面スクロールがおかしかったのを修正」の取り込み** (2026-12-02)。`vram/maketext.c` (maketext / maketext40 の両方)。CRTC のスムーズスクロール (SSL ≠ 0、SUR = 0 で画面の上から効く) の最中に GDC の画面分割の次の領域へ切り替わると、実機は切り替わった時点の文字行内の位相 + SSL が 1 文字行を超えたぶんだけ次の領域の開始アドレスを繰り上げる (`(gdcphase + ssl) / (LR + 1)` 行)。旧版はこれを持たず、次の領域が 1 行ずれて見えた。差分は NP21/W rev104 → rev106 の同ファイルの差分そのもの (NP2kai 5939e0c6 の maketext.c は rev104 と同一なので行ずれだけで当たる)。NP21/W のソースは配布 zip のみ (GitHub の SimK98/np21w はサイトだけ)、修正 BSD。回帰 `tools/text_ssl_carry_test.js` (旧版で FAIL 2 件を確認済み) |
-| `15_cs4231_dma_timing.patch` | **NP21/W rev106 の「CS4231のDMAタイミング不具合修正」の取り込み** (2026-12-02、rev107 時点の `sound/cs4231c.c`・`sound/cs4231g.c`)。旧版は DMA を読みに行く間隔を**ホストの出力レート** (`pccore.realclock / cs4231cfg.rate`) と積分制御で決めていたため、ゲスト (Mate-X PCM = QuuBee 既定の 0x64) から見える DMA の進み方と再生終了の割り込みの時刻がホスト (ブラウザ 44.1k/48k・iPad) によって変わっていた。新版は CS4231 の水晶と分周比 (= ゲストが設定したサンプリングレート) から 1 回ぶんのクロックを端数繰り越しつきで出し、FIFO が尽きかけたときだけ前倒しする (emergency)・再生開始直後は 256 フレーム溜まるまで出力を待つ (preroll)。NP2kai 側の差分は排他制御のマクロ (`SNDMTCS_*`) と include だけなので rev104 を基準に 3-way マージ (衝突は空白の 1 か所)。Suika3 の途切れはエンジン側のループ周期が原因 (CLAUDE.md) なのでこれでは直らない。**専用の回帰は無い** (2026-12-02 の計測: Suika3 の起動直後 450 フレームを出力 44100 と 48000 で走らせ、50 フレームごとに先頭 640KB のハッシュを比べると、食い違う点が旧版 6/9 → 新版 2/9 に減るが 0 にはならない。PC-98 側の DMA → FIFO → ホストの汲み出しの空き具合がホストの刻みに依るため。PCM を使わない Ray は旧版から 0/12 で一致)。音声 (ピーク・平坦区間)・画面・速度は前後で同じ。Mate-X 構成の東方・TH02 MIDI・ステートセーブの回帰は PASS。出力レートを変えた検査は `Machine.boot({ audioRate })` で書ける |
-| `16_fpu_softfloat3_fixes.patch` | **NP21/W rev105 の「FSCALE等の命令実装ミス修正」「NaN判定が変だったのを修正」の取り込み** (2026-12-02、rev107 時点の `fpemul_softfloat3.cpp` そのもの。NP2kai 5939e0c6 の同ファイルは rev104 とコメントの全角チルダ 2 か所しか違わない)。FSCALE が ST(1) を整数に切り捨てていなかった (3 * 2^1.5 = 8.49、実機は 6)・F2XM1/FYL2XP1 が微小な x で桁落ち・FPREM の部分剰余 (指数差が大きいとき C2=1 で途中終了)・FCOM/FUCOM の NaN と例外フラグ・定数 (FLDPI 等) の丸め・精度制御 (PC) など。回帰 `tools/fpu_softfloat3_test.js` |
+これまで: 13 = 2026-10-06 に置き 10-10 に有効化 / 14〜16 = 2026-12-02 に置き (予告ダイアログを同日デプロイ) 12-05 に有効化。
 
-14〜16 は 2026-12-02 に動作確認済み (適用した状態で全回帰 95 本 PASS・Suika3 / Ray のベンチは前後で同じ・
-`tools/native_smoke/run.sh` PASS)。**2026-12-05 (土) にまとめて有効化する予定**。予告ダイアログ (bridge.js の `STATE_NOTICE`、
-phase `before`) はその前のデプロイから出す。
-`text_ssl_carry_test.js` / `fpu_softfloat3_test.js` は、対応するパッチが直下に無い間は SKIP する。
-
-有効化の手順 (14〜16。前回 = 13 は 2026-10-10):
+有効化の手順:
 
 ```bash
-git mv tools/np2kai_patches/pending/1[456]_*.patch tools/np2kai_patches/
-# 上の表の行を「パッチ一覧」へ移し、対象の本家版の行の番号範囲を 01〜03・06〜16 にする
+git mv tools/np2kai_patches/pending/<番号>_*.patch tools/np2kai_patches/
+# 表の行を「パッチ一覧」へ移し、対象の本家版の行の番号範囲を更新する
 bash emscripten/build.sh && node tools/run_tests.js   # build.sh が submodule へ自動適用する
 ```
 
-同じデプロイで告知を事後の段へ進める: bridge.js の `STATE_NOTICE` を
-`{ phase: 'after', seenKey: 'quubee_notice_seen_20261205_after', until: Date.parse('2026-12-20T00:00:00+09:00') }` にし、
-index.html の `#notice-ja` / `#notice-en` を「更新しました・一覧では読み込めないセーブに『以前の版』と表示されます」の文面へ
-(10/10 の文面が前例。git show 9ea0aba -- web/index.html)。確認は `tools/browser/state_old_check.js` (文面で段を見分ける)。
+同じデプロイで告知を事後の段へ進める: bridge.js の `STATE_NOTICE` を `phase: 'after'`・新しい `seenKey`・2 週間ほど先の `until` にし、
+index.html の `#notice-ja` / `#notice-en` を「更新しました・一覧では読み込めないセーブに『以前の版』と表示されます」の文面へ。
+確認は `tools/browser/state_old_check.js` (文面で段を見分ける)。予告の段は、置いた日のデプロイで `phase: 'before'` と予告の文面にする。
 
 > 注: 保留中は `core/np2kai` の作業ツリーにも **適用しない** こと。適用済みのまま build すると、互換識別子は旧値のままソースだけ変わった
 > バイナリになる (2026-10-06 に動作確認用の適用を `git apply --reverse` で外した)。
