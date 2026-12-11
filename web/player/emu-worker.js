@@ -56,14 +56,13 @@ let audioSab = null, audioCtrl = null, audioData = null, audioCap = 0, audioMask
 let fillPtr = 0, audioOn = false;
 let audioRate = 48000;       // init で msg.audioRate を保持 (差し替え無音長を ms→block 換算するのに使う)
 
-// 曲差し替え (.M プレビューの 2 曲目以降) の前曲残響対策。差し替え時にリングをクリアして前曲の
-// バッファ残量を破棄し (g_swapSilence>0 の間は) 数ブロックを無音で埋めて差し替え窓 (シェル wake→
-// PMP <曲> ロードの間に前曲が鳴り続ける分) を隠す。初回再生 (g_musicStarted=false) は前曲が無いので
-// スキップしイントロを削らない。g_musicStarted は stageMusic (新セッション確立) で倒す —
-// 初回パスは stageMusic → musicPlay(曲A) → reset の順なので reset で倒すと最初の差し替えが素通りする。
-let g_swapSilence = 0;       // 残りの無音ブロック数 (drainBlockToRing が消費)
-let g_musicStarted = false;  // この音楽セッションで 1 曲以上演奏したか (差し替え判定用)
-const SWAP_SILENCE_MS = 120; // 差し替え窓を覆う無音長 (短いほど次曲のイントロ欠けが減る)
+// PMD (.M) の再生 (2026-12-11 に pmd-hle へ置き換え)。曲の間はエミュレータを止め (画面はそのまま)、
+// pmd-hle の鳴らすだけの wasm (pmdhle.js) の音を同じ音声リングへ流す。機械のリセットは要らない。
+// 一時停止は paused (下の tick が音を作らない)、止めるは musicStop (paused + リングを空に)。
+let music = null;            // QBPmdHle の player (初めて鳴らすときに作る)
+let musicMode = false;       // true の間 tick はエミュレータを進めず、pmd-hle の音を作る
+const MUSIC_BLOCK = 1024;    // 1 回に作る音のフレーム数
+const MUSIC_FILL = 8192;     // リングにこれだけ溜めておく (~170ms@48kHz。一時停止の効きの遅れもこの程度)
 
 function reply(id, payload, transfer) {
     if (id === undefined) return;
@@ -142,42 +141,47 @@ function ringFill() { return (Atomics.load(audioCtrl, 0) - Atomics.load(audioCtr
 // リングを空にする (producer 側で writeIdx を readIdx へ巻き戻す = バッファ済み前曲を破棄)。
 // consumer (worklet) は readIdx==writeIdx で underrun→無音を出すので、巻き戻しは安全 (SPSC の producer 操作)。
 function clearRing() { if (audioCtrl) Atomics.store(audioCtrl, 0, Atomics.load(audioCtrl, 1)); }
-// 差し替え窓を覆う無音ブロック数 (SWAP_SILENCE_MS を block 長で割る。最低 2 ブロック)。
-function swapSilenceBlocks() {
-    const blockMs = bufsize / (audioRate || 48000) * 1000;
-    return Math.max(2, Math.round(SWAP_SILENCE_MS / blockMs));
-}
 
-// 1 ブロック (s_samples) を pcmlock → int16→float32 でリングへ書く。
-// pcmlock 直前に sound_sync が CPU クロックにロックステップでブロックを満たしているので top-up ≈0。
 let audioActiveReported = false;   // 「実際に音が鳴り始めた」を main へ 1 度通知する用 (音楽プレイヤーの計時開始)
-function drainBlockToRing() {
-    c.audioFill(handle, fillPtr, bufsize);              // pcmlock → fillPtr に int16 stereo (bufsize frames)
-    // 曲差し替え直後はこのブロックを無音で埋める (前曲の続きを隠す)。audioFill は必ず呼んで
-    // emu の sound パイプラインは消費し、ring へ書く値だけ 0 にする (タイミングは進める)。
-    const mute = g_swapSilence > 0;
-    if (mute) g_swapSilence--;
-    const src = new Int16Array(M.HEAPU8.buffer, fillPtr, bufsize * 2);
+
+// int16 stereo (L,R の組 × frames) を float32 でリングへ書く。L/R 両方のピークで「音が鳴り始めた」を
+// 1 度だけ main へ知らせる (L だけだと完全に右パンの曲で計時が 0:00 のまま止まる。bridge.js の local 経路と揃える)。
+function writeRing(src, frames) {
     let w = Atomics.load(audioCtrl, 0);
     let peak = 0;
-    for (let i = 0; i < bufsize; i++) {
+    for (let i = 0; i < frames; i++) {
         const idx = (w & audioMask) * 2;
-        const l = mute ? 0 : src[i * 2], r = mute ? 0 : src[i * 2 + 1];
+        const l = src[i * 2], r = src[i * 2 + 1];
         audioData[idx]     = l / 32768;
         audioData[idx + 1] = r / 32768;
-        // L/R 両チャンネルのピークを見る (ローカル経路 bridge.js と揃える)。L だけだと
-        // 完全に右パンの曲で audioActive が立たず、音楽プレイヤーの計時が 0:00 で止まる。
         const a = Math.max(l < 0 ? -l : l, r < 0 ? -r : r); if (a > peak) peak = a;
         w = (w + 1) | 0;
     }
     Atomics.store(audioCtrl, 0, w);
-    // 無音マスク中は audioActive を立てない (前曲の窓で計時開始するのを防ぐ。次曲の実音で立てる)。
-    if (!mute && !audioActiveReported && peak > 1000) { audioActiveReported = true; postMessage({ type: 'audioActive' }); }
+    if (!audioActiveReported && peak > 1000) { audioActiveReported = true; postMessage({ type: 'audioActive' }); }
+}
+
+// 1 ブロック (s_samples) を pcmlock → リングへ。
+// pcmlock 直前に sound_sync が CPU クロックにロックステップでブロックを満たしているので top-up ≈0。
+function drainBlockToRing() {
+    c.audioFill(handle, fillPtr, bufsize);              // pcmlock → fillPtr に int16 stereo (bufsize frames)
+    writeRing(new Int16Array(M.HEAPU8.buffer, fillPtr, bufsize * 2), bufsize);
+}
+
+// 曲の間: pmd-hle の音でリングを MUSIC_FILL まで満たす (エミュレータは進めない)。
+function musicFill() {
+    let n = 0;
+    while (ringFill() + MUSIC_BLOCK <= MUSIC_FILL && n < 16) { writeRing(music.render(MUSIC_BLOCK), MUSIC_BLOCK); n++; }
 }
 
 function tick() {
     if (!running) return;
     if (paused) { setTimeout(tick, 30); return; }   // 一時停止: フレームを進めない (位置保持・無音)
+    if (musicMode) {                                 // 曲の間: エミュレータは止めたまま (画面もそのまま)
+        if (audioOn && audioCtrl) musicFill();
+        setTimeout(tick, 10);
+        return;
+    }
     if (audioOn && audioCtrl) {
         // 映像と音を両立: フレームは wall-clock (~56.42fps = PC-98 VSYNC) で「ばらして」進め
         // (5 フレーム一気だと映像がブロックレート≈12fps に落ちて見える)、音はリング fill の
@@ -261,8 +265,6 @@ async function init(msg) {
     c.stageExe   = M.cwrap('np2kai_dos_stage_exe', 'number', ['number', 'number', 'string', 'string']);
     c.stageBatch = M.cwrap('np2kai_dos_stage_batch', 'number', ['number', 'number', 'string']);
     c.stageBat   = M.cwrap('np2kai_dos_stage_bat', 'number', ['number', 'number']);
-    c.stageMusic = M.cwrap('np2kai_dos_stage_music', 'number', []);
-    c.musicPlay  = M.cwrap('np2kai_dos_music_play', 'number', ['string']);
     c.getExitFn  = M.cwrap('np2kai_dos_get_exit', 'number', ['number']);
 
     M.ccall('np2kai_set_data_dir', null, ['string'], ['/tmp/']);
@@ -308,7 +310,7 @@ function stateAdapter() {
             const w = M.getValue(pW, 'i32'), h = M.getValue(pH, 'i32');
             return { px: M.HEAPU16.slice(p >> 1, (p >> 1) + w * h), w, h };
         },
-        clearAudio: () => { clearRing(); g_swapSilence = 0; },
+        clearAudio: () => { clearRing(); },
     };
 }
 async function stateSave(m) {
@@ -320,6 +322,29 @@ async function stateLoad(m) {
     const r = await QBStateFmt.load(stateAdapter(), new Uint8Array(m.bytes));
     if (r.ok) stateUndo = r.undo;
     reply(m.id, { ok: r.ok, reason: r.reason, detail: r.detail, header: r.header, canUndo: !!stateUndo });
+}
+// 曲を頭から鳴らし始める。初めてなら pmd-hle を作る (m.setup にドライバ・演奏プログラム・リズムの WAV)。
+async function musicStart(m) {
+    if (!music) {
+        if (!m.setup) return reply(m.id, { error: 'pmd-hle: setup missing' });
+        importScripts(m.setup.playerUrl);                    // self.createPmdPlayer (MODULARIZE)
+        importScripts('pmdhle.js');                          // self.QBPmdHle
+        music = await QBPmdHle.create(self.createPmdPlayer, {
+            baseUrl: m.setup.playerUrl, rate: audioRate,
+            driver: m.setup.driver, player: m.setup.player, rhythm: m.setup.rhythm, log: (t) => logErr('[pmd-hle] ' + t),
+        });
+    }
+    if (m.vol) music.volume(m.vol.fm, m.vol.psg, m.vol.rhythm);
+    const res = music.load(m.song, m.pcm);
+    if (res.r !== 0) {
+        if (musicMode) { paused = true; clearRing(); }   // 前の曲を鳴らし続けない
+        return reply(m.id, { r: res.r, pcm: res.pcm });
+    }
+    musicMode = true;
+    paused = false;
+    clearRing();                     // 前の曲 (やエミュレータ) の溜まった音を捨てる
+    audioActiveReported = false;     // 新しい曲の音が出た瞬間から計時し直す
+    reply(m.id, { r: 0, pcm: res.pcm });
 }
 function stateUndoApply(m) {
     if (!stateUndo) return reply(m.id, { ok: false, reason: 'none' });
@@ -380,10 +405,7 @@ onmessage = (ev) => {
 
         // ライフサイクル
         case 'insertFdd': reply(m.id, { r: c.insertFdd(handle, m.path, m.drive, m.readonly ? 1 : 0) }); break;
-        // 注: g_musicStarted はここでは倒さない。音楽セッションの初回パスは stageMusic →
-        // musicPlay(曲A) → reset の順なので、reset で倒すと曲 B への最初の差し替えで
-        // clearRing+swap-silence が発火しない (off-by-one)。倒すのは stageMusic 側。
-        case 'reset': audioActiveReported = false; g_swapSilence = 0; c.reset(handle); reply(m.id, { ok: true }); break;
+        case 'reset': audioActiveReported = false; c.reset(handle); reply(m.id, { ok: true }); break;
 
         // ステージング (生バイトを HEAP 経由で)
         case 'stageCom': reply(m.id, { r: withHeapBytes(m.bytes, (p, n) => c.stageCom(p, n, m.cmdline || '', m.path || '')) }); break;
@@ -391,15 +413,18 @@ onmessage = (ev) => {
         case 'stageBatch': reply(m.id, { r: withHeapBytes(m.bytes, (p, n) => c.stageBatch(p, n, m.label || '')) }); break;
         // .bat を C が実行時に解釈する (native/dos_batch.c)。名前と引数は NUL 終端の SJIS 生バイト
         case 'stageBat': reply(m.id, { r: withHeapBytes(m.name, (pn) => withHeapBytes(m.args, (pa) => c.stageBat(pn, pa))) }); break;
-        case 'stageMusic': g_musicStarted = false; reply(m.id, { r: c.stageMusic() }); break;   // 新セッション = 初曲の無音化スキップを復活
-        case 'musicPlay':
-            audioActiveReported = false;
-            // 2 曲目以降 (= 差し替え) は前曲の残響を断つ (Approach A): リングをクリアして前曲の
-            // バッファ残量を破棄し、差し替え窓のあいだ無音を埋める。初回 (g_musicStarted=false) は
-            // 前曲が無いのでスキップ (イントロを削らない)。
-            if (g_musicStarted && audioOn && audioCtrl) { clearRing(); g_swapSilence = swapSilenceBlocks(); }
-            g_musicStarted = true;
-            reply(m.id, { r: c.musicPlay(m.song) });
+        // PMD (.M) の再生 (pmd-hle)。musicStart で曲の間に入り、musicEnd でエミュレータに戻る
+        case 'musicStart': musicStart(m).catch((e) => reply(m.id, { error: String((e && e.message) || e) })); break;
+        case 'musicStop': paused = true; clearRing(); break;       // 止める (すぐ無音。次の musicStart は頭から)
+        case 'musicVolume': if (music) music.volume(m.fm, m.psg, m.rhythm); break;
+        case 'musicEnd':
+            if (musicMode) {
+                musicMode = false;
+                clearRing();
+                const now = performance.now();
+                nextDue = now; lastAdvanceMs = now; sampleDebt = 0;   // 止めていた間の分を一気に追いかけない
+            }
+            reply(m.id, { ok: true });
             break;
 
         case 'getExit': {

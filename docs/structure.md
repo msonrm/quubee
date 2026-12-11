@@ -50,14 +50,16 @@ qb/
 │   │   ├── batscript.js     # 起動 .bat を「作者の起動レシピ」として解釈 (if/goto は C 側と分担)
 │   │   ├── magimage.js      # PC-98 .MAG (MAKI02) 画像デコーダ
 │   │   ├── piimage.js       # PC-98 .PI (Pi 形式) 画像デコーダ
-│   │   ├── pmdmeta.js       # PMD (.M) 曲データ末尾 memo (曲名/作曲/編曲/コメント) パーサ
+│   │   ├── pmdmeta.js       # PMD (.M) 曲データ末尾 memo (曲名/作曲/編曲/コメント/#PCMFile) パーサ
+│   │   ├── pmdhle.js        # .M を pmd-hle (assets/pmd-hle/) で鳴らす薄い口 (worker とメインスレッドで共用)
 │   │   ├── statefmt.js      # ステートセーブの保存ファイル (gzip: ヘッダ + 縮小画像 + NP2kai statsave + QuuBee 区画 + /run)
 │   │   └── statedb.js       # ステートセーブの保存先 (IndexedDB quubee-state、枠 = quick / quick-prev / 1〜8)
 │   ├── assets/
 │   │   ├── font.bmp         # ANK 8x16 / 漢字フォント (2048×2048 1bpp、修正 BSD — CREDITS.md)
 │   │   ├── loader.d88       # HLE-DOS ローダ用ブート disk (毎 Run pristine 再生成して挿入)
 │   │   ├── np2kai_boot.d88  # 自己起動最小ディスク (HELLO 待機画面)
-│   │   ├── pmd/             # PMD86.COM + PMP.COM (KAJA 2019 ソースから自前ビルド — CREDITS.md)
+│   │   ├── pmd/             # PMD86.COM (KAJA 2019 ソースから自前ビルド — CREDITS.md)
+│   │   ├── pmd-hle/         # .M の再生エンジン pmd-hle の wasm + PMDPLAY.COM (gitignore、setup_pmd_player.sh で手元ビルド)
 │   │   └── soundfont.sf2    # MIDI 音色 (GeneralUser GS、gitignore、setup_soundfont.sh で取得)
 │   ├── np2kai_core.js       # ビルド成果物 (gitignore)
 │   └── np2kai_core.wasm     # ビルド成果物 (gitignore)
@@ -66,6 +68,7 @@ qb/
 │   ├── deploy.sh            # Cloudflare Pages デプロイ (dist/ 生成)
 │   ├── img2d88.py           # PC-98 raw .img → .d88 変換
 │   ├── setup_soundfont.sh   # MIDI 音色 SF2 (GeneralUser GS ~32MB) を取得
+│   ├── setup_pmd_player.sh  # .M の再生エンジン pmd-hle (非公開) の wasm を手元でビルドして web/assets/pmd-hle/ へ
 │   ├── run_tests.js         # 一括テストランナー: *_test.js 全 69 本を並列実行 (約 2 分)。
 │   │                        #   node tools/run_tests.js [filter] [--jobs N] [--timeout S]
 │   ├── *_test.js ほか       # headless 回帰テスト群 (Node + Wasm 実ブート)。例:

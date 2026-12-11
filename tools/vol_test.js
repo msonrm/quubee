@@ -19,7 +19,7 @@ const WEB    = path.join(ROOT, 'web');
 const LOADER = path.join(WEB, 'assets', 'loader.d88');
 const FONT   = path.join(WEB, 'assets', 'font.bmp');
 const PMD86  = path.join(WEB, 'assets', 'pmd', 'PMD86.COM');
-const PMP    = path.join(WEB, 'assets', 'pmd', 'PMP.COM');
+const PMP    = path.join(ROOT, 'tools', 'testdata', 'pmd', 'PMP.COM');
 const CORPUS = path.join(ROOT, 'games', 'touhou', 'pmd_music');
 
 function skip(msg) { console.log('SKIP — ' + msg); process.exit(0); }
