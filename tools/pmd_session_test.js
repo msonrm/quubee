@@ -8,7 +8,8 @@
 //   = どの書庫の .M も別 DOS セッションを起こさずに次々演奏できる (shell.asm の AX=2 待機 +
 //     dos_loader.c の音楽コマンドキュー)。
 //
-// エンジン (PMD86.COM/PMP.COM) は同梱済みの web/assets/pmd/ から。曲は東方旧作 BGM コーパス
+// エンジンは web/assets/pmd/PMD86.COM と tools/testdata/pmd/PMP.COM (サイトの .M は 2026-12 から pmd-hle で鳴らすので、
+// この NP2kai の上の音楽セッションは C 側に残しただけの古い経路。PMP.COM はこの回帰専用)。曲は東方旧作 BGM コーパス
 // (games/touhou/pmd_music/*.lzh) から 2 本展開。どちらか無ければ SKIP (CI 安全)。展開は lha/lhasa。
 //
 // 使い方: node tools/pmd_session_test.js
@@ -22,7 +23,7 @@ const WEB    = path.join(ROOT, 'web');
 const LOADER = path.join(WEB, 'assets', 'loader.d88');
 const FONT   = path.join(WEB, 'assets', 'font.bmp');
 const PMD86  = path.join(WEB, 'assets', 'pmd', 'PMD86.COM');
-const PMP    = path.join(WEB, 'assets', 'pmd', 'PMP.COM');
+const PMP    = path.join(ROOT, 'tools', 'testdata', 'pmd', 'PMP.COM');
 const CORPUS = path.join(ROOT, 'games', 'touhou', 'pmd_music');
 
 function skip(msg) { console.log('SKIP — ' + msg); process.exit(0); }

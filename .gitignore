@@ -11,6 +11,10 @@
 # wrangler のローカルキャッシュ/状態
 /.wrangler/
 
+# .M (PMD) の再生に使う pmd-hle の wasm と PMDPLAY.COM・条件の写し (tools/setup_pmd_player.sh が手元で作る)。
+# pmd-hle は非公開なのでリポジトリには入れず、deploy.sh が dist/ に同梱する (2026-12-11 に決めた方針)
+/web/assets/pmd-hle/
+
 # NP2kai build artifacts
 /core/np2kai/build/
 

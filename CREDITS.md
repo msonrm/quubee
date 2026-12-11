@@ -24,6 +24,7 @@ QuuBee は配布しない。）
 | i386c CPU コア（NONAKA Kimihiro 他） | BSD（2 条項） |
 | **FPU `softfloat3`（Berkeley SoftFloat 3e, Regents of the University of California）** | **BSD-3-Clause** |
 | FM 音源 `fmgen`（cisc） | fmgen 独自（フリーソフト配布・下記 ＊＊） |
+| `.M` の再生エンジン pmd-hle（`web/assets/pmd-hle/`、msonrm 自作・手元ビルドでサイトにだけ置く） | MIT（中の fmgen 008 は fmgen 独自・下記 ＊＊） |
 | 音源チップ `mamebsd`（MAME の BSD 部分） | BSD-3-Clause |
 | `web/assets/font.bmp` | 修正 BSD |
 | `native/third_party/tsf.h`（TinySoundFont, Bernhard Schelling） | MIT |
@@ -39,6 +40,8 @@ QuuBee は配布しない。）
 > ＊＊ **fmgen の条件**: cisc 氏のライセンスは「著作権表示・免責の保持」「改変箇所の明示」に加え、**配布は
 > フリーソフトに限る／商用ソフトへの組込みは事前許諾が必要**という条件を持つ（このため GPL とは非互換）。
 > QuuBee は無償のフリーソフトとして配布するためこの条件を満たす。全文は `core/np2kai/sound/fmgen/fmgen_readme.txt`。
+> pmd-hle の wasm にも別に fmgen 008 が入っている。その readme（改変せず添付）と改変の一覧は、サイトの
+> `assets/pmd-hle/fmgen-readme.txt`・`assets/pmd-hle/PMD-HLE-CHANGES.txt`（下記「PMD」の節）。
 
 ---
 
@@ -203,7 +206,7 @@ vcraftjp <https://github.com/vcraftjp/VZEditor>。ライセンス全文は `tool
 ## PMD (Professional Music Driver) — PC-98 FM 音楽 .M の再生
 
 PC-98 同人 FM 音楽の事実上の標準フォーマット `.M`(PMD)を QuuBee 内で再生するため、KAJA(梶原正裕)氏作の
-**PMD ドライバ + PMP プレイヤ**を同梱する。KAJA 氏は 2019/12/25 に PMD/MC/PMP の全ソースを公開し、
+**PMD ドライバ `PMD86.COM`** を同梱する。KAJA 氏は 2019/12/25 に PMD/MC/PMP の全ソースを公開し、
 「ソースについての著作権は放棄しませんが、**ご自由に使って頂いて構いません**。むしろ…再利用するアイデアが
 あるようでしたら、ぜひ利用してやってください」と明記している。QuuBee はこの自由公開ソースから**自分自身で
 バイナリをビルド**する(1997 配布バイナリは「無断の改変・営利使用を禁ず」の別ライセンスなので使わない)。
@@ -215,6 +218,17 @@ PC-98 同人 FM 音楽の事実上の標準フォーマット `.M`(PMD)を QuuBe
 誰でも同スクリプトで再ビルドして同じハッシュを得られる。
 帰属: PMD / MC / PMP © M.Kajihara (KAJA)。原典ソース: https://github.com/d2lmirrors/pmd (KAJA 2019 公開のミラー)。
 C60 氏の PMDWin は使用していない(連絡許諾が要るため。Path B は KAJA のドライバのみで完結)。
+
+**2026-12 から、`.M` は pmd-hle で鳴らす**（エミュレータを止めて曲の間だけ別のエンジンで鳴らす）。pmd-hle は
+msonrm 自作の 8086 + 最小の DOS の上で、上の `PMD86.COM` をそのまま動かし、音は fmgen 008（cisc）で作る。
+サイトに置くのは鳴らすだけの wasm（`assets/pmd-hle/pmd-player.js`・`pmd-player.wasm`）と、pmd-hle 自作の
+演奏プログラム `PMDPLAY.COM`。どれも `tools/setup_pmd_player.sh` が手元の pmd-hle から作り、リポジトリには
+入れない（作ったコミットと SHA-256 は同じ場所の `BUILD_INFO.txt`）。
+- pmd-hle 自作部分: **MIT**（Copyright (c) 2026 msonrm。全文はサイトの `assets/pmd-hle/LICENSE.txt`）
+- 中の fmgen 008: 上の ＊＊ と同じ条件。readme を改変せず `assets/pmd-hle/fmgen-readme.txt` に添付し、
+  改変は `assets/pmd-hle/PMD-HLE-CHANGES.txt` に明示する
+- プレイヤ `PMP.COM` はサイトに置かなくなった（`tools/testdata/pmd/` に移し、NP2kai の上で鳴らす古い経路の
+  回帰試験 `tools/pmd_*_test.js` 専用。デプロイ対象外）
 
 ---
 
