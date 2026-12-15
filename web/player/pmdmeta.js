@@ -112,7 +112,36 @@
         return { title, composer, arranger, memo };
     }
 
-    const api = { parseMemo };
+    // .M の #PCMFile (#PPCFile) のファイル名 = メモ番号 0 (get_memo の AL=0、曲名の 1 つ前)。
+    // 名前は SJIS のバイトを 1 字 1 バイトの文字列 (latin1) で返す (書庫の一覧の名前と同じ形で比べるため)。
+    // 無い・PMD86 形式でない → ''。pmd-hle の pmd_pcm_file と同じ場所を読む。
+    function pcmFile(bytes) {
+        const data = (bytes instanceof Uint8Array) ? bytes : new Uint8Array(bytes);
+        const base = detectBase(data);
+        if (base < 0) return '';
+        const P = w16(data, base + 0x18);
+        if (P < 2) return '';
+        const verWord = w16(data, base + P - 2);
+        if (verWord < 0) return '';
+        const bl = verWord & 0xFF, bh = (verWord >> 8) & 0xFF;
+        if (bl !== 0x40 && (bh !== 0xFE || bl < 0x41)) return '';
+        const tableOff = w16(data, base + P - 4);
+        if (tableOff < 0) return '';
+        let al = 0;
+        if (bl >= 0x42) al++;
+        if (bl >= 0x48) al++;
+        al++;
+        let si = base + tableOff, off = 0;
+        for (let i = 0; i < al; i++) { off = w16(data, si); if (off <= 0) return ''; si += 2; }
+        const start = base + off;
+        let end = data.indexOf(0, start);
+        if (end < 0) end = data.length;
+        let out = '';
+        for (let i = start; i < end; i++) out += String.fromCharCode(data[i]);
+        return out.trim();
+    }
+
+    const api = { parseMemo, pcmFile };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.QBPmd = api;
 })(typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : this));

@@ -32,6 +32,13 @@ for f in assets/hechima-wasm.js assets/hechima-wasm.wasm assets/mozc.data; do
     [ -f "$DIST/$f" ] || echo "⚠ 警告: web/$f が無い — 本番 FEP のかな漢字変換が無効になります"
 done
 
+# .M (PMD) の再生に使う pmd-hle (pmd-player.js/.wasm + PMDPLAY.COM + 条件の写し、gitignore)。無いまま deploy
+# すると本番で .M が鳴らない。tools/setup_pmd_player.sh で手元の pmd-hle から作ってから deploy すること。
+for f in assets/pmd-hle/pmd-player.js assets/pmd-hle/pmd-player.wasm assets/pmd-hle/PMDPLAY.COM \
+         assets/pmd-hle/LICENSE.txt assets/pmd-hle/fmgen-readme.txt assets/pmd-hle/PMD-HLE-CHANGES.txt; do
+    [ -f "$DIST/$f" ] || echo "⚠ 警告: web/$f が無い — 本番で .M (PMD) の曲が鳴りません (tools/setup_pmd_player.sh)"
+done
+
 # 辞書の事前圧縮版 (mozc.data.gz、18.9MB → 12.6MiB)。CDN の自動圧縮は辞書に効かない (拡張子から
 # content-type が決まらず圧縮対象の型一覧から外れる) ので、圧縮した実体を自分で配る。worker
 # (mozc-worker.js) は .gz を先に試し、無ければ素の mozc.data に戻るので同梱は任意 — ただし

@@ -1,5 +1,26 @@
 # CHANGELOG
 
+## [.M (PMD) の再生を pmd-hle に替える] — 2026-12-11
+
+- **発端** (ユーザー): QuuBee の音楽ファイル演奏も QuuBee Music (pmd-hle) のやり方にしたほうがいいのでは。方針は「置き換えで進める」、
+  wasm の置き方は「C」(非公開の pmd-hle を手元でビルドしてサイトにだけ置く・リポジトリに入れない)、古い経路と画面は「両方 A」。
+- **何が変わるか**: 曲を選んでもエミュレータをリセットせず、PMD86.COM の常駐や PMP.COM の起動を待たない。曲の間はエミュレータを
+  止め (左の PC-98 の画面はそのまま)、pmd-hle (自作 8086 + HLE-DOS の上で同じ PMD86.COM、音は fmgen 008) の音を同じ音声リングへ流す。
+  プレイヤーを閉じるとエミュレータは止めた所から続く。worker の経路 (`emu-worker.js` の musicStart/musicStop/musicVolume/musicEnd) と、
+  worker を使わない古い経路 (`?local`、メインスレッドの ScriptProcessor) の両方。口は `web/player/pmdhle.js` で共用。
+- **86 PCM**: 曲の `#PCMFile` (`pmdmeta.pcmFile`、pmd-hle の memo 0 と同じ読み方) の名前の `.P86` を、読み込んだファイルから
+  探して渡す (同じフォルダを優先)。状態の行に `+ NAME.P86`。
+- **音量**: 設定の FM・SSG・リズムを pmd-hle の dB に (NP2kai の qb_vol_to_db と同じ曲線で 128 = 0 dB)。86 PCM の音量はまだ変えられない。
+  以前の経路と聴こえる大きさが少し違うことがある。
+- **置き方**: `tools/setup_pmd_player.sh` が pmd-hle の PIN のコミット (PR #5、`make player`) 以降から `web/assets/pmd-hle/` を作る
+  (gitignore、`BUILD_INFO.txt` にコミットと SHA-256、pmd-hle の MIT・fmgen の readme・改変の一覧の写し)。deploy.sh は欠けていると警告。
+- **PMP.COM** はサイトに置かなくなり `tools/testdata/pmd/` へ (NP2kai の上の古い音楽セッションの回帰専用)。
+- **C 側の音楽セッション (`stage_music`/`music_play`) は残した**: `g_music_*` がステートセーブの書式に入っていて、外すと既存の
+  セーブが読めなくなり wasm の作り直しも要るため。画面からは呼ばない。
+- 回帰: `pmd_hle_player_test.js` (2 曲続けて鳴る・音量・#PCMFile の読みが pmd-hle と同じ) 9/0、`pmd_hle_worker_test.js`
+  (worker を vm で動かし NP2kai は空の代役: 曲の間は run_frame が進まない・音がリングに届く・一時停止・止める・2 曲目・
+  musicEnd で続きから) 13/0。どちらも pmd-hle が隣に無ければ SKIP。ブラウザでの確かめはまだ。
+
 ## [NP21/W の修正 3 本 (patch 14〜16) を有効化] — 2026-12-05
 
 - 12/2 に pending へ置き、同日から起動時に予告を出していた patch 14 (テキスト画面のスクロール)・15 (CS4231 の DMA)・16 (FPU) を本線へ。

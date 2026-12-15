@@ -24,6 +24,7 @@ EOF
 git push origin main
 
 # 4. dist 生成 (web/ 複製 + soundfont 分割。ネット不要)
+#    .M の再生エンジンを作り直すときは先に: bash tools/setup_pmd_player.sh ../pmd-hle
 bash tools/deploy.sh
 
 # 5. Cloudflare Pages へアップロード (要ネットワーク)
@@ -86,6 +87,17 @@ deploy は git とは独立 (wrangler の直アップロード)。**git push し
   `soundfont.json` マニフェスト (パート数を確定) を書く。ブラウザ側は遅延 on-demand で連結取得するため、
   非 MIDI ユーザーはダウンロードしない。
 - 同様にリズム音源 (`web/assets/rhythm/2608_*.wav`) と `web/assets/font.bmp` も `web/` 配下にあること。
+
+## pmd-hle (.M の再生) — deploy 前に必ず確認
+
+- `web/assets/pmd-hle/` (`pmd-player.js`・`pmd-player.wasm` ~140KB・`PMDPLAY.COM`・条件の写し `LICENSE.txt`・
+  `fmgen-readme.txt`・`PMD-HLE-CHANGES.txt`・`BUILD_INFO.txt`) は **`.gitignore`**。pmd-hle (msonrm/pmd-hle) は
+  非公開なので、公開のこのリポジトリには入れず、手元でビルドしてサイトにだけ置く (2026-12-11 に決めた方針)。
+- 作り方: pmd-hle を隣 (`../pmd-hle`) に clone して `bash tools/setup_pmd_player.sh [pmd-hle の場所]`。
+  Emscripten が要る。スクリプトの PIN のコミット以降でビルドし、コミットと SHA-256 を `BUILD_INFO.txt` に残す。
+- ⚠ **これが無いまま deploy すると本番で .M (PMD) の曲が鳴らない**。deploy.sh も欠落時に警告を出す。
+- 確かめ: `node tools/pmd_hle_player_test.js` と `node tools/pmd_hle_worker_test.js` (pmd-hle の隣置きと
+  上のファイルが要る。無ければ SKIP)。
 
 ## hechima-wasm (HLE FEP のかな漢字変換) — deploy 前に必ず確認
 

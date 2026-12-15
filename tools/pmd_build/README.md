@@ -27,7 +27,7 @@ bash tools/pmd_build/build_pmd.sh
 
 ## 再現性 / Reproducibility
 
-同梱バイナリ（`web/assets/pmd/` — これが実際に配布される現物）の SHA-256:
+同梱バイナリの SHA-256（`PMD86.COM` は `web/assets/pmd/` — 配布される現物。ブラウザの .M 再生は pmd-hle がこれを動かす。`PMP.COM` は 2026-12-11 から配らず、NP2kai の回帰テスト用に `tools/testdata/pmd/` に置く）:
 
 ```
 PMD86.COM  704a40c518032b5758d76db79772dba9c79e2c2d05eda4a22fd340a46d7a43f0

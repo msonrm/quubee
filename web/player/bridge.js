@@ -162,6 +162,21 @@ const QB_USE_WORKER = !/[?&](local|worker=0)\b/.test(location.search)
     && typeof AudioWorklet !== 'undefined';
 try { console.log('QuuBee: ' + (QB_USE_WORKER ? 'worker' : 'main-thread') + ' mode'); } catch (_) {}
 
+// <script src> を 1 度だけ読む (メインスレッド経路で pmd-hle の pmd-player.js を遅れて読む用)。
+const qbScriptLoads = new Map();
+function loadScriptOnce(url) {
+    if (!qbScriptLoads.has(url)) {
+        qbScriptLoads.set(url, new Promise((resolve, reject) => {
+            const el = document.createElement('script');
+            el.src = url;
+            el.onload = () => resolve();
+            el.onerror = () => { qbScriptLoads.delete(url); reject(new Error(url + ' load failed')); };
+            document.head.appendChild(el);
+        }));
+    }
+    return qbScriptLoads.get(url);
+}
+
 // worker モード用のスタブ M。closure 冒頭のローカル初期化 (cwrap 定義・create・font/rhythm 書き込み等) を
 // 無害に空回りさせる (実体は worker 側)。create だけ truthy を返して `if (!handle)` を通す。emu は
 // makeWorkerEmu に差し替わり、ローカル音声ノードは QB_USE_WORKER で skip するので、これらは未使用。
@@ -182,6 +197,7 @@ async function makeWorkerEmu() {
     const worker = new Worker('player/emu-worker.js');
     let nextId = 1; const pending = new Map();
     let onFrameCb = null, emuObj = null;
+    let musicReady = false;   // worker の中に pmd-hle を作ったか (musicStart)
     const call = (msg, transfer) => new Promise((resolve, reject) => {
         const id = nextId++; pending.set(id, { resolve, reject });
         worker.postMessage(Object.assign({ id }, msg), transfer || []);
@@ -275,8 +291,19 @@ async function makeWorkerEmu() {
         async stageImage(bytes, cmdline, path, isExe) { return (await call({ type: isExe ? 'stageExe' : 'stageCom', bytes, cmdline, path })).r; },
         async stageBatch(bytes, label)  { return (await call({ type: 'stageBatch', bytes, label })).r; },
         async stageBat(name, args)      { return (await call({ type: 'stageBat', name, args })).r; },
-        async stageMusic()           { return (await call({ type: 'stageMusic' })).r; },
-        async musicPlay(song)        { return (await call({ type: 'musicPlay', song })).r; },
+        // PMD (.M) の再生 (pmd-hle、pmdhle.js)。曲の間はエミュレータを止め、pmd-hle の音を同じリングへ流す。
+        // setupFn は初めての 1 回だけ呼ぶ (ドライバ・演奏プログラム・リズムの WAV を worker へ送る)。
+        async musicStart(song, pcm, vol, setupFn) {
+            const msg = { type: 'musicStart', song, pcm, vol };
+            if (!musicReady) msg.setup = await setupFn();
+            const r = await call(msg);
+            if (r.error) return { r: -1, pcm: null, error: r.error };   // pmd-hle を作れなかった (次はまた setup を送る)
+            musicReady = true;
+            return { r: r.r, pcm: r.pcm };
+        },
+        musicStop()                  { worker.postMessage({ type: 'musicStop' }); },
+        musicVolume(v)               { worker.postMessage({ type: 'musicVolume', fm: v.fm, psg: v.psg, rhythm: v.rhythm }); },
+        async musicEnd()             { await call({ type: 'musicEnd' }); },
         async getExit()              { return await call({ type: 'getExit' }); },
         async batchDone()            { return !!(await call({ type: 'call', fn: 'np2kai_dos_batch_done', ret: 'number', argTypes: [], args: [] })).r; },
         // ステートセーブ (フェーズ 2)。状態の取得・適用・元に戻す用の控えは worker 側 (statefmt.js)。
@@ -426,6 +453,9 @@ async function makeWorkerEmu() {
         fbSumMs: 0, fbMaxMs: 0, lastRafMs: 0,
     };
 
+    // メインスレッド経路の PMD (.M) 再生 (pmd-hle)。onaudioprocess が読むので、ここで宣言しておく。
+    let localMusic = null;      // QBPmdHle の player (初めて鳴らすときに作る)
+    let localMusicOn = false;   // 曲の間 (frame() はエミュレータを進めない)
     if (!QB_USE_WORKER && audioCtx && handle) {
         const bufSize = M.ccall('np2kai_audio_get_bufsize', 'number', ['number'], [handle]) || 2048;
         const fillFn  = M.cwrap('np2kai_audio_fill', null, ['number', 'number', 'number']);
@@ -448,6 +478,18 @@ async function makeWorkerEmu() {
             // (鳴りっぱなしのノート) を audio クロックで延々レンダリングして「最後の音が鳴り続ける」
             // ので、凍結中は fill せず無音を出す (チップ状態は据え置き → 再開で続きから)。
             if (emuFrozen) { L.fill(0); R.fill(0); return; }
+            // 曲の間 (PMD .M、pmd-hle): エミュレータは止めたまま、pmd-hle の音を出す。
+            if (localMusicOn && localMusic) {
+                const pcm = localMusic.render(bufSize);
+                let peak = 0;
+                for (let i = 0; i < bufSize; i++) {
+                    const l = pcm[i * 2], r = pcm[i * 2 + 1];
+                    L[i] = l / 32768; R[i] = r / 32768;
+                    const m = Math.max(l < 0 ? -l : l, r < 0 ? -r : r); if (m > peak) peak = m;
+                }
+                if (peak > 1000) markAudioActive();
+                return;
+            }
             const _fill0 = performance.now();
             fillFn(handle, heapPtr, bufSize);
             // ALLOW_MEMORY_GROWTH で heap が再確保されることがあるので毎回 view を取り直す
@@ -584,8 +626,6 @@ async function makeWorkerEmu() {
     const playerPlayBtn  = document.getElementById('player-play');
     const playerPauseBtn = document.getElementById('player-pause');
     const playerStopBtn  = document.getElementById('player-stop');
-    // 音楽再生で /run へ注入する PMD エンジン名 (一覧から隠す対象 — scanRun でフィルタ)
-    const HIDDEN_RUN_NAMES = new Set(['PMD86.COM', 'PMP.COM']);
     // 初期の歓迎文 (HTML 直書き・「宣言を読む」リンク入り) を退避 — 「閉じる」/新規オープンで
     // 復元する。リンク要素ごと戻すため innerHTML で持つ (クリックは textBodyEl への委譲で拾う)
     const WELCOME_HTML = textBodyEl.innerHTML;
@@ -1150,11 +1190,11 @@ async function makeWorkerEmu() {
     // メモリ衛生は毎 Run の reset + pristine loader.d88 が保証する (新規ドロップのたびに
     // 左画面が無意味に再起動しないように)。
     let machineAtIdle = true;   // 初期ブート = HELLO 待機。Run で false / 本リセットで true
-    // 音楽プレイヤーの状態 (PMD .M)。pause は run_frame ループの凍結 (emuFrozen) で実現する
-    // = エミュレータごと止まり位置を保持する真の一時停止 (再起動なし)。
+    // 音楽プレイヤーの状態 (PMD .M、pmd-hle)。曲の間 (musicOn) はエミュレータを止めて画面をそのままにし、
+    // pmd-hle の音を出す。一時停止は pmd-hle の音作りを止める (位置保持)。プレイヤーを閉じるとエミュレータが続きから動く。
     let musicState = 'stopped';   // 'stopped' | 'playing' | 'paused'
-    let emuFrozen  = false;       // frame() の run_frame 消化を止める (一時停止)
-    let musicSessionUp = false;   // PMD86 常駐の音楽セッションが起動済み (曲差し替えで再起動不要)
+    let emuFrozen  = false;       // local: frame() の run_frame / 音を止める (一時停止)
+    let musicOn    = false;       // 曲の間 (emu.musicStart 済み・musicEnd 前)
     // 演奏経過時間 (壁時計ベース。音楽は DAC クロックで実時間再生なので壁時計=演奏位置)。
     // playing の間だけ進み、pause で凍り、stop で 0 に戻る。初回は boot 中 (無音) は 0 のまま待ち、
     // 実際に音が出た瞬間から計時する (musicAwaitingStart)。
@@ -1172,17 +1212,13 @@ async function makeWorkerEmu() {
         return musicElapsedMs + (musicState === 'playing' ? performance.now() - musicAnchorMs : 0);
     }
     async function resetToIdle() {
-        // exit 監視を停止し、onExit (最終 syncRunDir) の完了まで待つ。待たずに下の
-        // hideEngineFiles=false へ進むと、最終 scanRun が worker 往復の await 後に倒れた
-        // フラグを読んでフィルタ無しになり、音楽セッションの注入エンジン (PMD86.COM/
-        // PMP.COM) が「新規ファイル」として一覧に出てしまう (Stop 後の出現バグ)。
+        // exit 監視を停止し、onExit (最終 syncRunDir) の完了まで待つ。
         if (currentPoll && pollDosExit._stop) await pollDosExit._stop();
         setStateSession(null); emu.stateForgetUndo();
+        if (musicOn) { await emu.musicEnd(); musicOn = false; }   // 曲の間を抜ける (エミュレータに戻す)
         emu.setPaused(false);       // 凍結したまま reset すると HELLO が描かれない
         musicState = 'stopped';
-        musicSessionUp = false;     // セッション破棄 (C 側も qb_dos_reset_state で g_music_active=0)
         musicElapsedMs = 0; musicAwaitingStart = false;   // 経過時間もリセット
-        hideEngineFiles = false;
         if (machineAtIdle) return;
         await emu.insertFdd('/tmp/boot.d88', 0, 0);   // 失敗しても reset で BIOS 待機になるだけ
         await emu.setPmdIrq(0);     // snd86opt を既定に戻す (reset 前)
@@ -1207,9 +1243,8 @@ async function makeWorkerEmu() {
         textPopoutBtn.hidden = true;
         textSaveBtn.hidden = true;
         viewedEntry = null;
-        // 音楽ポップアップを開いたまま束を閉じた場合の後始末 (UI のみ。再生セッション自体は
-        // resetToIdle が破棄済み)。closePlayer は使わない — あれは stopMusic 経由で
-        // setPaused(true) するため resetToIdle の setPaused(false) を打ち消し HELLO が凍る。
+        // 音楽ポップアップを開いたまま束を閉じた場合の後始末 (UI のみ。曲の間は resetToIdle が
+        // 抜け済み)。closePlayer は使わない — あれは stopMusic 経由で止めるので二度手間になる。
         if (playerTimer) { clearInterval(playerTimer); playerTimer = null; }
         playerModalEl.hidden = true;
         renderFileList();
@@ -1277,11 +1312,8 @@ async function makeWorkerEmu() {
     // 起動 .bat (C 側文インタプリタ = ミニ COMMAND.COM)。直列化文列を生バイトで渡す。
     const dosStageBatch = M.cwrap('np2kai_dos_stage_batch', 'number',
                                   ['number', 'number', 'string']);
-    // 音楽セッション (PMD .M を再起動なしで次々演奏)。stage_music で PMD86 常駐セッションを
-    // 仕込み、loader.d88 で 1 度起動 → 以後 music_play(song) で曲だけ差し替える。
-    const dosStageMusic = M.cwrap('np2kai_dos_stage_music', 'number', []);
-    const dosMusicPlay  = M.cwrap('np2kai_dos_music_play',  'number', ['string']);
-    // 起動音 (ピポ = BEEP) のミュート。音楽セッションのブートでだけ消す (FM 曲は別音源で無傷)。
+    // 起動音 (ピポ = BEEP) のミュート。今はどのブートでも 0 (以前は PMD の音楽セッションのブートでだけ消していた。
+    // .M は 2026-12 から pmd-hle で鳴らし、エミュレータをブートしない)。
     const setBeepMute   = M.cwrap('np2kai_set_beep_mute',   'number', ['number']);
     // BEEP 音量ブースト (% , 100=素の np2kai)。FM/MIDI を変えず BEEP だけ増幅。qbDebug.beepgain(x) の実体。
     const setBeepGain   = M.cwrap('np2kai_set_beep_gain',   'number', ['number']);
@@ -1311,8 +1343,6 @@ async function makeWorkerEmu() {
     // RAM ではないので、DOS エクステンダに渡せる連続 XMS はホール上側の (EXTMEM - 15) MB が上限
     // (32MB なら 17MB)。DOS/4GW に 32MB 連続を渡したいなら 47 以上。診断用 (qbDebug.extmem)。
     let forceExtmem = null;
-    let suppressBootBeep = false;   // 次の loader ブートが音楽セッションか (= beep 消音 + IRQ12 + エンジン非表示)
-    let hideEngineFiles  = false;   // 一覧から PMD86.COM/PMP.COM を隠すか (音楽セッション中だけ true)
     // np2kai_dos_get_exit(int* code) — JS では HEAP に書き込み番地を渡す
     const dosGetExitFn = M.cwrap('np2kai_dos_get_exit', 'number', ['number']);
     // 起動 .bat の完走判定。シェルは常駐 TSR のため 4Ch を出さずアイドルするので get_exit は立たない。
@@ -1394,8 +1424,24 @@ async function makeWorkerEmu() {
             const r = M.ccall('np2kai_dos_stage_bat', 'number', ['number', 'number'], [pn, pa]);
             M._free(pn); M._free(pa); return r;
         },
-        async stageMusic() { return dosStageMusic(); },
-        async musicPlay(song) { return dosMusicPlay(song); },
+        async musicStart(song, pcm, vol, setupFn) {
+            if (!localMusic) {
+                const setup = await setupFn();
+                await loadScriptOnce(setup.playerUrl);
+                localMusic = await QBPmdHle.create(window.createPmdPlayer, {
+                    baseUrl: setup.playerUrl, rate: audioRate || 48000,
+                    driver: setup.driver, player: setup.player, rhythm: setup.rhythm, log: (t) => console.debug('[pmd-hle] ' + t),
+                });
+            }
+            if (vol) localMusic.volume(vol.fm, vol.psg, vol.rhythm);
+            const res = localMusic.load(song, pcm);
+            if (res.r === 0) { localMusicOn = true; emuFrozen = false; }
+            else if (localMusicOn) emuFrozen = true;   // 前の曲を鳴らし続けない
+            return res;
+        },
+        musicStop() { emuFrozen = true; },
+        musicVolume(v) { if (localMusic) localMusic.volume(v.fm, v.psg, v.rhythm); },
+        async musicEnd() { localMusicOn = false; },
         async getExit() {
             const p = M._malloc(4); const exited = dosGetExitFn(p);
             const code = M.getValue(p, 'i32'); M._free(p);
@@ -1453,7 +1499,7 @@ async function makeWorkerEmu() {
                 }
                 audioStats.lastRafMs = now;
                 audioStats.raf++;
-                if (emuFrozen) { nextDue = now; requestAnimationFrame(frame); return; }   // 一時停止
+                if (emuFrozen || localMusicOn) { nextDue = now; requestAnimationFrame(frame); return; }   // 一時停止 / 曲の間
                 let steps = 0;
                 while (now >= nextDue && steps < MAX_CATCHUP) {
                     if (autoClock.enabled) {
@@ -1585,11 +1631,7 @@ async function makeWorkerEmu() {
         await emu.writeFile('/tmp/loader.d88', loaderDiskCached);
         const r = await emu.insertFdd('/tmp/loader.d88', 0, 0);
         if (r !== 0) throw new Error(`loader.d88 insert failed (r=${r})`);
-        emu.setPaused(false);    // 新セッション = まっさら (凍結/前の音楽セッションを引き継がない)
-        musicSessionUp = false;  // 音楽セッション確立は playMusic が reset 後に立て直す
-        const musicBoot = suppressBootBeep;   // このブートが音楽セッションか
-        suppressBootBeep = false;
-        hideEngineFiles = musicBoot;          // 注入エンジンを一覧から隠すのは音楽セッション中だけ
+        emu.setPaused(false);    // 新セッション = まっさら (凍結を引き継がない)
         // 86 ボードの割り込み線を INT5=IRQ12 に寄せる (全ブートの既定)。PC-98 86 ボードの FM
         // ドライバの多くは INT5/IRQ12 を前提に ISR を hook する: ザルバールの SIZ3/SIZ4P は
         // IRQ12 決め打ち (既定 IRQ だと曲送りが止まり本編 FM が無音)、我々の PMD .M プレイヤも
@@ -1610,9 +1652,8 @@ async function makeWorkerEmu() {
         if (forceExtmem !== null) await emu.setExtmem(forceExtmem);
         await emu.reset();
         if (fep) fep.reset();   // FEP の未確定バッファを破棄 (C 側表示状態は np2kai_reset が破棄済み)
-        // 起動音 (ピポ) は音楽セッションのブートでだけ消す。ゲーム起動は当時どおり鳴らす
-        // (beepcfg.vol は render 時参照なので reset 後でも間に合う)。
-        await emu.setBeepMute(musicBoot ? 1 : 0);
+        // 起動音 (ピポ) はゲーム起動では当時どおり鳴らす (beepcfg.vol は render 時参照なので reset 後でも間に合う)。
+        await emu.setBeepMute(0);
         machineAtIdle = false;   // ゲーム実行開始 — 以後の resetToIdle は実リセットする
     }
 
@@ -1661,21 +1702,9 @@ async function makeWorkerEmu() {
     let fsSig = new Map();     // name(/run 相対) -> "size:mtimeMs" (最後に同期した FS 状態)
     let runSyncTimer = null;
 
-    async function scanRun() {  // emu.scanRun (raw) + hideEngineFiles フィルタ。
-        // 音楽セッション中だけ、こちらが /run へ注入した PMD エンジン (PMD86.COM/PMP.COM) を一覧から隠す。
-        // ゲーム同梱の pmd86.com (東方旧作等) を巻き込まないよう hideEngineFiles で音楽セッションに限定。
-        const all = await emu.scanRun();
-        return hideEngineFiles
-            ? all.filter((f) => !HIDDEN_RUN_NAMES.has(baseName(f.name).toUpperCase()))
-            : all;
-    }
+    async function scanRun() { return emu.scanRun(); }   // /run の一覧 (raw)
 
     async function fsSnapshot() {  // run 開始時の FS 状態を「同期済み」として記録 (差分の基準)
-        // 基準は raw (emu.scanRun 直) で撮る。snapshot は reset より前 = hideEngineFiles が
-        // loadLoaderDisk で今回の Run 用に切り替わる前に走るので、フィルタ済み scanRun() だと
-        // 音楽セッション直後の通常 Run で注入エンジン (PMD86.COM/PMP.COM) が基準から漏れ
-        // 「新規ファイル」として一覧に出てしまう。raw なら不変ファイルとして正しくスキップされる
-        // (実行中の一覧反映 syncRunDir は従来どおりフィルタ済み — 隠しファイルは追加されない)。
         fsSig = new Map();
         for (const f of await emu.scanRun()) fsSig.set(f.name, f.size + ':' + f.mtimeMs);
     }
@@ -2058,64 +2087,77 @@ async function makeWorkerEmu() {
     }
 
     // ---- PMD (.M) FM 音楽の再生 ------------------------------------------------
-    // 自前クリーンビルドの PMD エンジン (PMD86.COM 常駐 + PMP.COM 演奏) を assets から
-    // 遅延 fetch して /run へ注入し、音楽セッション (stage_music、シェル共用) で
-    // 「PMD86 → PMP <曲>」を 1 DOS セッションで走らせる。loader の sti+hlt アイドルで
-    // 常駐 ISR (OPNA タイマ IRQ12) が刻み続ける = steady-state 演奏 (Path B 実証済)。
-    let pmdEngineCache = null;   // { pmd86: Uint8Array, pmp: Uint8Array } — 一度 fetch すれば再利用
-    async function ensurePmdEngine() {
-        if (!pmdEngineCache) {
+    // pmd-hle (自作の 8086 + HLE-DOS で本物の PMD86.COM を動かすエンジン) の鳴らすだけの wasm で鳴らす
+    // (web/player/pmdhle.js、配るファイルは tools/setup_pmd_player.sh が web/assets/pmd-hle/ に作る)。
+    // 曲の間は PC-98 のエミュレータを止めて画面をそのままにし、プレイヤーを閉じると続きから動く。
+    // 機械のリセットも起動待ちも無い (2026-12-11 まではエミュレータの上で PMD86 + PMP の音楽セッションを起動していた)。
+    let pmdHleSetup = null;   // { playerUrl, driver, player, rhythm } — 一度 fetch すれば再利用
+    async function ensurePmdHleSetup() {
+        if (!pmdHleSetup) {
             const fetchBin = async (p) => {
                 const r = await fetch(p);
                 if (!r.ok) throw new Error(`${p} fetch failed (${r.status})`);
                 return new Uint8Array(await r.arrayBuffer());
             };
-            const [pmd86, pmp] = await Promise.all([
+            const [driver, player] = await Promise.all([
                 fetchBin('assets/pmd/PMD86.COM'),
-                fetchBin('assets/pmd/PMP.COM'),
+                fetchBin('assets/pmd-hle/PMDPLAY.COM'),
             ]);
-            pmdEngineCache = { pmd86, pmp };
+            const rhythm = [];
+            for (const nm of ['bd', 'sd', 'top', 'hh', 'tom', 'rim']) {
+                try { rhythm.push({ name: nm, bytes: await fetchBin('assets/rhythm/2608_' + nm + '.wav') }); } catch (_) {}
+            }
+            pmdHleSetup = { playerUrl: new URL('assets/pmd-hle/pmd-player.js', location.href).href, driver, player, rhythm };
         }
-        // 毎再生 /run へ書き直す (reset を跨いでも内容は不変・固定パスなので積み上がらない)。
-        // scanRun が HIDDEN_RUN_NAMES でフィルタするので一覧には出ない。
-        await emu.writeRun('PMD86.COM', pmdEngineCache.pmd86);
-        await emu.writeRun('PMP.COM',   pmdEngineCache.pmp);
+        return pmdHleSetup;
     }
 
-    // 曲を再生する。音楽セッション (PMD86 常駐) が既に在れば曲だけ差し替え (再起動なし)、
-    // 無ければセッションを 1 度だけ起動する。停止/一時停止の凍結はここで必ず解除する。
+    // 設定の音量 (FM・SSG・リズム、0..128) を pmd-hle の dB に。86 PCM (J パート) の大きさは pmd-hle に口がまだ無い。
+    function musicVolDb(vol) {
+        if (!vol) { try { vol = (JSON.parse(localStorage.getItem('quubee_settings_v1')) || {}).vol; } catch (_) { vol = null; } }
+        vol = vol || {};
+        return { fm: QBPmdHle.volToDb(vol.fm), psg: QBPmdHle.volToDb(vol.ssg), rhythm: QBPmdHle.volToDb(vol.rhythm) };
+    }
+    function applyMusicVolume(vol) { if (musicOn) emu.musicVolume(musicVolDb(vol)); }   // 設定パネルから
+
+    // .M の #PCMFile に書かれた .P86 (86 ボードの PCM の音色) を、開いている書庫の中から探す。
+    // 曲と同じフォルダを先に、無ければ書庫全体から、名前の大文字小文字は問わず。拡張子が無ければ .P86 を足す。
+    function findPcmFor(ent) {
+        let want = QBPmd.pcmFile(ent.data);
+        if (!want) return null;
+        want = want.slice(Math.max(want.lastIndexOf('\\'), want.lastIndexOf(':')) + 1).toUpperCase();
+        if (!want) return null;
+        if (want.indexOf('.') < 0) want += '.P86';
+        const dir = ent.name.slice(0, ent.name.lastIndexOf('/') + 1).toUpperCase();
+        let other = null;
+        for (const e of loadedEntries) {
+            if (!e.data || baseName(e.name).toUpperCase() !== want) continue;
+            if (e.name.slice(0, e.name.lastIndexOf('/') + 1).toUpperCase() === dir) return e;
+            if (!other) other = e;
+        }
+        return other;
+    }
+
+    // 曲を頭から鳴らす。初めての 1 回だけ pmd-hle を用意する。停止/一時停止はここで必ず解除される。
     async function playMusic(ent) {
         musicElapsedMs = 0; musicAnchorMs = performance.now(); musicAwaitingStart = true;  // 音が出るまで 0:00
-        emu.setPaused(false); musicState = 'playing'; updatePlayerButtons();   // 楽観的に playing (凍結解除)
-        const dosPath = ent.name.replace(/\//g, '\\');   // /run 相対 → DOS パス (PMP の引数)
+        musicState = 'playing'; updatePlayerButtons();   // 楽観的に playing
         const label = `♪ ${sjisName(baseName(ent.name))}`;
         try {
-            await ensurePmdEngine();   // PMD86.COM/PMP.COM を /run へ (毎回・冪等)
-            if (musicSessionUp) {
-                // 常駐セッションに曲を queue するだけ = 別 DOS セッションを起こさない (再起動なし)
-                await emu.musicPlay(dosPath);
-                runStatusEl.textContent = `${label}: running`;
-            } else {
-                // 初回: PMD86 常駐の音楽セッションを起動し、最初の曲を queue する (ここだけ 1 回 reset)
-                runStatusEl.textContent = `${label}: loading engine…`;
-                runButton.disabled = true;
-                const r = await emu.stageMusic();
-                if (r !== 0) throw new Error(`stage_music failed r=${r}`);
-                await emu.musicPlay(dosPath);
-                suppressBootBeep = true;    // 音楽セッションのブートは起動音 (ピポ) を消す
-                pendingStateGame = null;    // 音楽プレーヤーはステートセーブの対象外
-                await runStaged(label);     // loader.d88 挿入 + reset + /run sync + exit polling
-                musicSessionUp = true;
-            }
+            const pcmEnt = findPcmFor(ent);
+            const res = await emu.musicStart(ent.data, pcmEnt ? pcmEnt.data : null, musicVolDb(), ensurePmdHleSetup);
+            if (res.r !== 0) throw new Error(res.error ? `曲を鳴らせません (${res.error})` : `曲を鳴らせません (pmd-hle r=${res.r})`);
+            musicOn = true;
+            const pcmNote = pcmEnt ? (res.pcm === 0 ? ` + ${sjisName(baseName(pcmEnt.name))}` : ` (${sjisName(baseName(pcmEnt.name))} は読めません)`) : '';
+            runStatusEl.textContent = `${label}${pcmNote}: running`;
         } catch (e) {
             runStatusEl.textContent = `ERROR: ${e.message}`;
             console.error(e);
-            runButton.disabled = false;
-            musicState = 'stopped'; musicSessionUp = false; updatePlayerButtons();
+            musicState = 'stopped'; updatePlayerButtons();
         }
     }
 
-    // 一時停止 = エミュレータごと凍結 (位置保持・再起動なし)。常駐 ISR も刻まなくなる。
+    // 一時停止 = pmd-hle の音作りを止める (位置保持)。
     function pauseMusic() {
         if (musicState !== 'playing') return;
         freezeElapsed();             // 経過カウンタを確定して止める
@@ -2130,15 +2172,22 @@ async function makeWorkerEmu() {
         runStatusEl.textContent = `${currentMusic ? '♪ ' + sjisName(baseName(currentMusic.ent.name)) : '♪'}: running`;
         updatePlayerButtons();
     }
-    // 停止 = 凍結で無音化 + 経過を 0 に戻す (一時停止は値を保持・停止はリセット = ユーザー要望)。
-    // セッション (PMD86 常駐) は維持するので、次の Play は再起動なしで頭から。
-    // セッションの実破棄は Run / 新規ドロップ / 閉じる の reset が行う。
+    // 停止 = すぐ無音 + 経過を 0 に戻す (一時停止は値を保持・停止はリセット = ユーザー要望)。
+    // 曲の間 (エミュレータを止めたまま) は続き、次の Play は頭から。エミュレータに戻すのは閉じるとき。
     function stopMusic() {
-        emu.setPaused(true); musicState = 'stopped';
+        if (musicOn) emu.musicStop();   // 曲の前に止めた PC-98 (ゲーム) は止めない
+        musicState = 'stopped';
         musicElapsedMs = 0; musicAwaitingStart = false;   // 0:00 に戻す
         runStatusEl.textContent = `${currentMusic ? '♪ ' + sjisName(baseName(currentMusic.ent.name)) : '♪'}: stopped`;
         updatePlayerButtons();
         updatePlayerTime();
+    }
+    // 曲の間を抜けてエミュレータを続きから動かす (プレイヤーを閉じたとき)。
+    async function endMusic() {
+        if (!musicOn) return;
+        musicOn = false;
+        await emu.musicEnd();
+        emu.setPaused(false);
     }
 
     // ---- 音楽プレイヤーポップアップ (クリーン HTML。表示中は PC-98 画面を覆う) ----
@@ -2174,6 +2223,7 @@ async function makeWorkerEmu() {
     // 閉じる = 停止 (ユーザー要望: 閉じたら音楽も止まる)。
     function closePlayer() {
         stopMusic();
+        endMusic().catch((e) => console.error(e));   // 左の PC-98 画面を続きから動かす
         if (playerTimer) { clearInterval(playerTimer); playerTimer = null; }
         playerModalEl.hidden = true;
     }
@@ -3727,7 +3777,7 @@ async function makeWorkerEmu() {
 
         // 設定キー → 適用関数 (qbDebug 経由)。await Promise.resolve でローカル同期・worker Promise を吸収。
         const APPLY = {
-            vol:      (v) => qd.vol(v),
+            vol:      (v) => { applyMusicVolume(v); return qd.vol(v); },   // 鳴っている .M (pmd-hle) にも
             fmgen:    (v) => qd.fmgen(v ? 1 : 0),
             beepgain: (v) => qd.beepgain(v),
             soundboard: (v) => qd.soundboard(v),
